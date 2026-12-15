@@ -98,9 +98,203 @@ Replace `gradle` with `./gradlew` if you generate a local Gradle wrapper.
 3. Open the module app and turn on `Activated (ImGui Menu)`.
 4. Launch the game. The overlay opens on top of the game and can be collapsed into a draggable pill.
 
-## Adding or changing targets
+## Developer guide (beginner to advanced)
 
-1. Add or update the target package constant in `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt`.
-2. Optionally declare static scope recommendations in `app/src/main/AndroidManifest.xml` (`xposedscope`) and `app/src/main/res/values/arrays.xml`.
-3. Add a feature module under `hook/feature/<target>/` implementing `Hooker` or `CompositeHooker` and register it in `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt`.
-4. Update offsets, hooks, and UI controls in `app/src/main/cpp/Game/` (`GameValues.h`, `Pointers.h`, `Patches.h`, `Hooks.h`) and `app/src/main/cpp/Menu.h`.
+If you are porting this template to another game or adding features, you do not need to touch all 10 Gradle modules. Most changes live inside `app/src/main/cpp/Game/` and `app/src/main/cpp/Menu.h`.
+
+### How execution flows at runtime
+
+```mermaid
+flowchart LR
+    A["XposedEntry (Instrumentation.callApplicationOnCreate)"] --> B["HookDispatcher + AppHookCatalog"]
+    B -->|"com.kiloo.subwaysurf"| C["SubwaySurfHooker"]
+    B -->|"Any other app (*)"| D["UniversalHooker"]
+    C --> E["NativeImGuiLoader.installIfActivated()"]
+    D --> E
+    E -->|"JNI nativeInit"| F["hack_thread (main.cpp)"]
+    F --> G["Pointers() + InitPatches() + Hooks()"]
+    G --> H["hook_eglSwapBuffers -> DrawMenu() + Patches()"]
+```
+
+1. `XposedEntry` hooks `Instrumentation.callApplicationOnCreate` inside the target app and dispatches a `HookContext` through `HookDispatcher`.
+2. `AppHookCatalog` looks up a dedicated `Hooker` by package name (`SubwaySurfHooker`) or falls back to `UniversalHooker` (`"*"`).
+3. If `Activated (ImGui Menu)` is enabled in the launcher app, `NativeImGuiLoader` copies `libxposedmenu.so` into the game's `codeCacheDir`, calls `System.load`, and invokes `nativeInit(appContext, gameClassLoader)`.
+4. `hack_thread` waits for `libil2cpp.so` and `libunity.so`, hooks `nativeInjectEvent` for touch input, runs `Pointers()`, `InitPatches()`, and `Hooks()` once, and hooks `eglSwapBuffers` to render `DrawMenu()` and apply `Patches()` every frame.
+
+### File ownership: what to change vs. what to keep
+
+| File or folder | Change when you want to | Leave alone when |
+| :--- | :--- | :--- |
+| `app/src/main/cpp/Game/GameValues.h` | Add toggle flags, slider values, presets, or `std::atomic` action queues | Only updating RVA offsets |
+| `app/src/main/cpp/Game/Pointers.h` | Call an existing IL2CPP method by RVA (`Pointer<R(Args...)>`) | Only using hooks or hex patches |
+| `app/src/main/cpp/Game/Hooks.h` | Intercept or override game functions (`HOOK`), or flush queues on Unity's main thread | Only applying static or toggled hex patches |
+| `app/src/main/cpp/Game/Patches.h` | Apply static byte patches (`PATCH`) or toggleable byte patches (`PATCH_SWITCH`) | Implementing logic in C++ hooks |
+| `app/src/main/cpp/Menu.h` | Add tabs (`kTabLabels`), cards, switches, sliders, or action buttons | Only updating offsets in `Game/` |
+| `app/src/main/cpp/MenuTheme.h` and `MenuWidgets.h` | Change theme colors, DP scaling (`GetUiScale`), or reusable ImGui widgets | Adding standard game toggles |
+| `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt` | Register a new target package constant in `TargetPackage.ALL` | Testing with `UniversalHooker` (`"*"`) |
+| `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt` | Route a specific package to its own `Hooker` implementation | Relying on `UniversalHooker` fallback |
+| `app/src/main/res/values/arrays.xml` and `strings.xml` | Change recommended `xposed_scope` packages or module app text | Keeping the current target scope |
+| `app/src/main/cpp/main.cpp` and `app/src/main/cpp/include/` | Modify OpenGL/input hooking or rename `NativeImGuiLoader` | Doing normal mod or game-port work |
+| `hook/api`, `hook/runtime`, `data`, `core/*` | Add launcher-controlled `FeatureKey` switches or custom Java/Kotlin Xposed hooks | Building C++ overlay mods only |
+
+### Level 1 (beginner): add a new in-game function
+
+To add a new mod feature (for example, a toggle or multiplier inside the ImGui overlay), edit three to four files inside `app/src/main/cpp/`.
+
+#### 1. Declare state in `app/src/main/cpp/Game/GameValues.h`
+
+Add your flag or numeric value inside `namespace GameValues`, then include it in `ActiveFeatureCount()` and `ResetAll()`:
+
+```cpp
+// Inside namespace GameValues
+inline bool feature_my_mod = false;
+inline float my_mod_scale = 2.0f;
+```
+
+```cpp
+// Inside ActiveFeatureCount()
+if (feature_my_mod) ++count;
+
+// Inside ResetAll()
+feature_my_mod = false;
+my_mod_scale = 2.0f;
+```
+
+If you need a button that triggers a one-shot game call, use `std::atomic` (see `pending_power_spawn` and `pending_add_currency_type` in `GameValues.h`).
+
+#### 2. Add pointers, hooks, or patches in `app/src/main/cpp/Game/`
+
+Choose the mechanism that fits the IL2CPP method from your `dump.cs`:
+
+- **Calling an existing game function (`Pointers.h`):** declare a `Pointer<ReturnType(Args...)>` at file scope and bind its RVA inside `Pointers()`:
+
+```cpp
+inline Pointer<void(void *, float, const void *)> Player_SetSpeed;
+
+inline void Pointers() {
+#if defined(__aarch64__)
+    Player_SetSpeed = OFFSET("0x1234560");
+#endif
+}
+```
+
+- **Intercepting or overriding a function (`Hooks.h`):** declare `old_<Name>` and `hook_<Name>`, then install it inside `Hooks()`:
+
+```cpp
+inline float (*old_Player_GetSpeed)(void *instance, const void *method) = nullptr;
+inline float hook_Player_GetSpeed(void *instance, const void *method) {
+    float base = old_Player_GetSpeed(instance, method);
+    return GameValues::feature_my_mod ? base * GameValues::my_mod_scale : base;
+}
+
+inline void Hooks() {
+#if defined(__aarch64__)
+    HOOK("0x1234890", hook_Player_GetSpeed, old_Player_GetSpeed);
+#endif
+}
+```
+
+- **Hex patching instructions (`Patches.h`):** use `PATCH` inside `InitPatches()` for permanent patches, or `PATCH_SWITCH` inside `Patches()` for runtime toggles:
+
+```cpp
+inline void InitPatches() {
+    // Runs once when libxposedmenu.so initializes
+    // PATCH("0x123456", "C0035FD6");
+}
+
+inline void Patches() {
+    // Runs every frame in hook_eglSwapBuffers
+    PATCH_SWITCH("0x1234ABC", "200080D2C0035FD6", GameValues::feature_my_mod);
+}
+```
+
+Keep `arm64-v8a` offsets inside `#if defined(__aarch64__)` so `armeabi-v7a` builds do not jump to 64-bit addresses.
+
+#### 3. Add the UI control in `app/src/main/cpp/Menu.h`
+
+Place the widget inside one of the `DrawTab*` functions between `MenuWidgets::BeginCard(...)` and `MenuWidgets::EndCard()`:
+
+```cpp
+if (MenuWidgets::BeginCard("##card_my_mod", s)) {
+    MenuWidgets::DrawSectionHeader("CUSTOM MOD", MenuTheme::ColCyan(), s);
+    MenuWidgets::ToggleSwitch(
+        "My Mod",
+        "Multiplies player speed while active",
+        &GameValues::feature_my_mod,
+        MenuTheme::ColCyan(),
+        s
+    );
+    MenuWidgets::StepperSliderFloat(
+        "Speed Scale",
+        &GameValues::my_mod_scale,
+        1.0f,
+        5.0f,
+        0.25f,
+        "%.2fx",
+        MenuTheme::ColCyan(),
+        s
+    );
+    if (MenuWidgets::ActionButton("Trigger Once", ImVec2(140.0f * s, 30.0f * s), MenuTheme::ColGold(), s)) {
+        GameValues::ShowToast("Action queued");
+    }
+}
+MenuWidgets::EndCard();
+```
+
+To add a brand-new tab, update `kTabLabels` and the `switch (GameValues::active_tab)` block inside `DrawMenu()` in `app/src/main/cpp/Menu.h`, and pass the new tab count to `MenuWidgets::DrawPillTabs(...)`.
+
+#### 4. Build and test
+
+```bash
+gradle :app:assembleDebug
+```
+
+### Level 2 (intermediate): port the template to another Unity game
+
+You have two ways to target a different Unity IL2CPP game:
+
+#### Option A: quick prototype with `UniversalHooker` (no Kotlin edits)
+
+`UniversalHooker` registers `targetPackage = "*"` in `AppHookCatalog`, so it injects `libxposedmenu.so` into any app you check inside LSPosed Manager's Scope. Replace the offsets and UI in `app/src/main/cpp/Game/` and `app/src/main/cpp/Menu.h`, build the APK, and launch the target game.
+
+#### Option B: dedicated package module (recommended for clean projects)
+
+1. **Declare the target package:** add your game's package ID to `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt` and include it in `TargetPackage.ALL` so `MainViewModel` marks it as a dedicated hook in the launcher UI.
+2. **Update static LSPosed scope and strings:** replace `com.kiloo.subwaysurf` in `app/src/main/res/values/arrays.xml` (`xposed_scope`) and update labels in `app/src/main/res/values/strings.xml`.
+3. **Create a feature module:** copy `hook/feature/subwaysurf/` to `hook/feature/<target>/`, implement `Hooker` or `CompositeHooker` (calling `NativeImGuiLoader.installIfActivated(context)`), include `:hook:feature:<target>` in `settings.gradle.kts`, and add `implementation(projects.hook.feature.<target>)` in `app/build.gradle.kts`.
+4. **Register the hooker:** add an instance of your new hooker to `hookers` inside `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt`.
+5. **Replace native hooks and menu:** swap out `app/src/main/cpp/Game/*` (`GameValues.h`, `Pointers.h`, `Patches.h`, `Hooks.h`) and `app/src/main/cpp/Menu.h` for the new game.
+
+### Level 3 (advanced): thread safety, Kotlin `FeatureHook`s, and rebranding
+
+#### Render thread vs. Unity main thread
+
+`DrawMenu()` and `Patches()` execute inside `hook_eglSwapBuffers` on the render thread. Calling IL2CPP gameplay or wallet methods directly from ImGui button handlers can race with Unity state or crash. Instead:
+
+1. Write a request to a `std::atomic` field in `GameValues.h` when a button is pressed in `Menu.h`.
+2. Drain that request inside a Unity main-thread hook such as `hook_UnityTimeManager_Update` or `hook_CharacterMotor_UpdateMovement` in `Hooks.h`.
+
+#### Adding a launcher-controlled Kotlin `FeatureHook`
+
+If you want a feature switch in the Android Jetpack Compose app (`MainActivity`) that runs Java/Kotlin Xposed hooks before or alongside ImGui:
+
+1. **Add a key:** define a constant in `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/FeatureKey.kt`.
+2. **Wire the launcher UI:** read and toggle the key in `app/src/main/kotlin/com/riralab/tmpl/img/ui/MainViewModel.kt` and render a switch in `MainActivity.kt`. `PrefsFeatureConfigRepository` and `ConfigBridgeProvider` expose all `FeatureKey` values to `ConfigReader` inside the target process.
+3. **Implement `FeatureHook`:** create a class implementing `FeatureHook` (`override val key` and `override fun install(context: HookContext)`) and add it to `override val features` in your `CompositeHooker` subclass. `CompositeHooker.install()` skips any `FeatureHook` whose key is disabled.
+
+#### Changing `applicationId`, package paths, or ABIs
+
+- **App ID and IPC authority:** update `namespace` and `applicationId` in `app/build.gradle.kts`, and keep `ConfigContract.AUTHORITY` in `core/config/src/main/kotlin/com/riralab/tmpl/img/core/config/ConfigContract.kt` aligned with `${applicationId}.config`.
+- **JNI symbol coupling:** `NativeImGuiLoader.nativeInit` maps directly to `Java_com_riralab_tmpl_imgui_hook_runtime_NativeImGuiLoader_nativeInit` in `app/src/main/cpp/main.cpp`. If you move or rename `NativeImGuiLoader`, update that C++ function name to match.
+- **LSPosed entry point:** keep `app/src/main/assets/xposed_init` pointing to the exact class name of `XposedEntry`.
+- **Native ABIs:** `abiFilters` in `app/build.gradle.kts` builds `arm64-v8a` and `armeabi-v7a`. Remove `armeabi-v7a` if you only ship 64-bit hooks, or add `#elif defined(__arm__)` branches in `Hooks.h` and `Pointers.h` to support 32-bit targets.
+
+#### Native helper macros (`app/src/main/cpp/include/Misc.h`)
+
+- `OFFSET("0x...")` resolves `g_il2cppBaseMap.startAddress + 0x...`.
+- `HOOK("0x...", hook_fn, old_fn)` installs a Dobby hook relative to `libil2cpp.so`.
+- `HOOKD("0x...", fn)` is shorthand when the hook is named `fn` and the trampoline is `old_fn`.
+- `HOOKD_ABS(addr, fn)` hooks an absolute address (used for `nativeInjectEvent` in `main.cpp`).
+- `HOOKD_NORIG("0x...", fn)` hooks without saving an original function pointer.
+- `PATCH("0x...", "HEX")`, `PATCH_SWITCH("0x...", "HEX", flag)`, and `RESTORE("0x...")` manage KittyMemory patches relative to `libil2cpp.so`.
+- `GetField<T>(instance, 0xOFFSET)` reads or writes a raw field pointer on an IL2CPP object instance.
