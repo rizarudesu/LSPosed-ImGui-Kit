@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Imgui Template</string>
+    <string name="module_description">Template modul LSPosed dengan clean architecture.</string>
+    <string name="home_title">Imgui Template</string>
+    <string name="home_subtitle">Di LSPosed Manager, aktifkan Enable module lalu centang aplikasi target itu sendiri (bukan System Framework), kemudian restart aplikasi target.</string>
+    <string name="lsp_status_inactive_title">Modul LSPosed belum aktif</string>
+    <string name="lsp_status_inactive_body">1. Buka LSPosed Manager dan aktifkan Enable module.\n2. Centang aplikasi target di Scope (bukan System Framework; minimal 1 app dicentang agar Enable module tidak mati).\n3. Jika target tidak muncul di daftar LSPosed, buka menu ⋮ → Hide lalu hapus centang Games / System apps.\n4. Restart aplikasi ini dan aplikasi target.</string>
+    <string name="lsp_status_active_no_target">Modul LSPosed aktif. Buka atau restart aplikasi target yang sudah dicentang di Scope LSPosed untuk mendeteksi hook secara otomatis.</string>
+    <string name="lsp_status_active_awaiting_title">Modul LSPosed aktif (menunggu target)</string>
+    <string name="lsp_status_verified_title">Hook terverifikasi aktif</string>
+    <string name="lsp_status_verified_body">%1$s terpasang di %2$s.</string>
+    <string name="lsp_status_default_hooker">Hooker aktif</string>
+    <string name="activation_title">Activated (ImGui Menu)</string>
+    <string name="activation_summary_on">ON — ImGui menu akan muncul di dalam game. Semua fitur diatur langsung melalui menu ImGui.</string>
+    <string name="activation_summary_off">OFF — ImGui menu tidak dimuat ke dalam game. Restart game setelah mengubah status ini.</string>
+    <string name="active_target_label">Target aktif (deteksi LSPosed)</string>
+    <string name="no_active_target">Belum terdeteksi target aktif</string>
+    <string name="no_active_target_hint">Pastikan aplikasi target dicentang di Scope LSPosed lalu buka atau restart aplikasi tersebut.</string>
+    <string name="action_clear_target">Reset</string>
+    <string name="action_refresh">Muat ulang</string>
+    <string name="badge_hook_dedicated">Hook khusus</string>
+    <string name="badge_hook_universal">Universal Hook</string>
+</resources>

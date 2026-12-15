@@ -1,0 +1,15 @@
+plugins {
+    id("mymodule.android.library")
+}
+
+android {
+    namespace = "com.riralab.tmpl.imgui.hook.feature.universal"
+}
+
+dependencies {
+    implementation(projects.hook.api)
+    implementation(projects.hook.runtime)
+    implementation(projects.domain)
+    implementation(projects.core.common)
+    compileOnly(libs.xposed.api)
+}
