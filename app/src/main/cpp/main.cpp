@@ -1,7 +1,15 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 #include "includes.h"
 
 namespace {
 std::atomic<bool> g_hackThreadStarted{false};
+EGLContext g_lastEglCtx = EGL_NO_CONTEXT;
+[[gnu::used]] static const char kRizaruSignature[] =
+    "LSPosed-ImGui-Kit | Copyright (c) 2026 Rizaru-Riralabs | https://github.com/rizarudesu/LSPosed-ImGui-Kit";
 }
 
 EGLBoolean (*old_eglSwapBuffers)(EGLDisplay dpy, EGLSurface surface) = nullptr;
@@ -10,30 +18,43 @@ EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
     eglQuerySurface(dpy, surface, EGL_HEIGHT, &glHeight);
 
     if (glWidth > 0 && glHeight > 0) {
-        if (!init) {
-            SetupImGui();
-            init = true;
+        bool wantTextInput = false;
+        {
+            std::lock_guard<std::mutex> lock(g_imguiMutex);
+            EGLContext currentCtx = eglGetCurrentContext();
+            if (!init.load()) {
+                SetupImGui();
+                g_lastEglCtx = currentCtx;
+                init.store(true);
+            } else if (currentCtx != EGL_NO_CONTEXT && currentCtx != g_lastEglCtx) {
+                ImGui_ImplOpenGL3_Shutdown();
+                ImGui_ImplOpenGL3_Init("#version 100");
+                g_lastEglCtx = currentCtx;
+                LOGI("Reinitialized ImGui OpenGL3 backend after EGLContext change");
+            }
+
+            ImGuiIO &io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(static_cast<float>(glWidth), static_cast<float>(glHeight));
+            wantTextInput = io.WantTextInput;
+
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui::NewFrame();
+
+            DrawMenu();
+
+            ImGui::EndFrame();
+            ImGui::Render();
         }
 
-        ImGuiIO &io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(static_cast<float>(glWidth), static_cast<float>(glHeight));
-
-        if (io.WantTextInput && !iskeyboardopen) {
+        if (wantTextInput && !iskeyboardopen) {
             displayKeyboard();
             iskeyboardopen = true;
-        } else if (!io.WantTextInput && iskeyboardopen) {
+        } else if (!wantTextInput && iskeyboardopen) {
             displayKeyboard();
             iskeyboardopen = false;
         }
 
-        ImGui_ImplOpenGL3_NewFrame();
-        ImGui::NewFrame();
-
-        DrawMenu();
-
-        ImGui::EndFrame();
-        ImGui::Render();
-        glViewport(0, 0, static_cast<int>(io.DisplaySize.x), static_cast<int>(io.DisplaySize.y));
+        glViewport(0, 0, glWidth, glHeight);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
     }
 
@@ -78,7 +99,7 @@ void *hack_thread(void *) {
                 reinterpret_cast<void *>(hook_eglSwapBuffers),
                 reinterpret_cast<void **>(&old_eglSwapBuffers));
 
-    LOGI("ImGui menu initialized");
+    LOGI("librizarurira.so initialized (Rizaru-Riralabs)");
     return nullptr;
 }
 
@@ -86,12 +107,9 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_riralab_tmpl_imgui_hook_runtime_NativeImGuiLoader_nativeInit(
     JNIEnv *env,
     jclass,
-    jobject appContext,
+    jobject /* appContext */,
     jobject gameClassLoader
 ) {
-    if (g_appContext == nullptr && appContext != nullptr) {
-        g_appContext = env->NewGlobalRef(appContext);
-    }
     if (UnityPlayer_cls == nullptr && gameClassLoader != nullptr) {
         resolveUnityPlayer(env, gameClassLoader);
     }

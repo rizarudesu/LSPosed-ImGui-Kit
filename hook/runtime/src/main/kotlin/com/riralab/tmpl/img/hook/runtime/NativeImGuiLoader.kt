@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.riralab.tmpl.imgui.hook.runtime
 
 import android.annotation.SuppressLint
@@ -12,12 +17,12 @@ import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Extracts and loads the bundled native ImGui library (`libxposedmenu.so`)
+ * Extracts and loads the bundled native ImGui library (`librizarurira.so`)
  * into the target Unity game process when [FeatureKey.IMGUI_ACTIVATED] is enabled.
  */
 object NativeImGuiLoader {
 
-    private const val LIB_FILE_NAME = "libxposedmenu.so"
+    private const val LIB_FILE_NAME = "librizarurira.so"
     private val loaded = AtomicBoolean(false)
 
     @SuppressLint("UnsafeDynamicallyLoadedCode")
@@ -35,23 +40,22 @@ object NativeImGuiLoader {
             return true
         }
 
+        var tmpFile: File? = null
         return try {
             val (abi, stream) = openNativeLibraryStream()
                 ?: error("Native library $LIB_FILE_NAME not found in module APK for supported ABIs")
 
             val targetDir = context.appContext.codeCacheDir ?: context.appContext.cacheDir
             val outFile = File(targetDir, LIB_FILE_NAME)
-            val tmpFile = File(targetDir, "$LIB_FILE_NAME.tmp")
+            val stagedFile = File(targetDir, "$LIB_FILE_NAME.tmp").also { tmpFile = it }
 
             stream.use { input ->
-                FileOutputStream(tmpFile).use { output ->
+                FileOutputStream(stagedFile).use { output ->
                     input.copyTo(output)
                 }
             }
-            if (outFile.exists()) {
-                outFile.delete()
-            }
-            if (!tmpFile.renameTo(outFile)) {
+            val renamed = stagedFile.renameTo(outFile) || (outFile.delete() && stagedFile.renameTo(outFile))
+            if (!renamed) {
                 error("Failed to move extracted $LIB_FILE_NAME to ${outFile.absolutePath}")
             }
             outFile.setReadOnly()
@@ -62,6 +66,7 @@ object NativeImGuiLoader {
             context.logger.i("ImGui native library loaded ($abi) for ${context.packageName}")
             true
         } catch (t: Throwable) {
+            tmpFile?.delete()
             loaded.set(false)
             context.logger.e("Failed to load $LIB_FILE_NAME", t)
             false

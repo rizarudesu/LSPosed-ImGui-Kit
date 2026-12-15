@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.riralab.tmpl.imgui
 
 import android.app.Application
@@ -21,12 +26,16 @@ class XposedEntry : IXposedHookLoadPackage {
         if (lpparam.packageName == BuildConfig.APPLICATION_ID) return
 
         val catalog = AppHookCatalog()
+        if (catalog.hookerFor(lpparam.packageName) == null && catalog.fallbackHooker() == null) {
+            return
+        }
+        if (!instrumentationHooked.compareAndSet(false, true)) return
+
         val logger = XposedLogger(lpparam.packageName)
         val dispatcher = HookDispatcher(catalog) { ctx, hooker ->
             HookStatusReporter(ctx.appContext, BuildConfig.APPLICATION_ID)
                 .report(ctx.packageName, hooker.javaClass.simpleName)
         }
-        val dispatched = AtomicBoolean(false)
 
         try {
             XposedHelpers.findAndHookMethod(
@@ -57,7 +66,13 @@ class XposedEntry : IXposedHookLoadPackage {
                 },
             )
         } catch (t: Throwable) {
+            instrumentationHooked.set(false)
             XposedBridge.log(t)
         }
+    }
+
+    private companion object {
+        val instrumentationHooked = AtomicBoolean(false)
+        val dispatched = AtomicBoolean(false)
     }
 }

@@ -4,7 +4,7 @@ Thank you for helping improve `LSPosed-ImGui-Kit` by Rizaru-Riralabs.
 
 ## Scope
 
-This repository targets a single package (`com.kiloo.subwaysurf`) with a modular Kotlin launcher/Xposed layer and a native `arm64-v8a` ImGui overlay (`libxposedmenu.so`).
+This repository targets a single package (`com.kiloo.subwaysurf`) with a modular Kotlin launcher/Xposed layer and a native `arm64-v8a` ImGui overlay (`librizarurira.so`).
 
 ## Before submitting a pull request
 
@@ -14,7 +14,7 @@ This repository targets a single package (`com.kiloo.subwaysurf`) with a modular
 4. Run unit tests and verify a clean debug build before opening a PR:
 
 ```bash
-gradle :domain:test :hook:api:testDebugUnitTest :hook:runtime:testDebugUnitTest :app:testDebugUnitTest
+gradle :domain:test :hook:api:testDebugUnitTest :hook:runtime:testDebugUnitTest :hook:feature:subwaysurf:testDebugUnitTest :app:testDebugUnitTest
 gradle :app:assembleDebug
 ```
 

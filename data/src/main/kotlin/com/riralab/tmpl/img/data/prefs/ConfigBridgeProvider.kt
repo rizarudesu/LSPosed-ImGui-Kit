@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.riralab.tmpl.imgui.data.prefs
 
 import android.content.ContentProvider
@@ -5,8 +10,11 @@ import android.content.ContentValues
 import android.content.SharedPreferences
 import android.database.Cursor
 import android.net.Uri
+import android.os.Binder
 import android.os.Bundle
+import android.os.Process
 import com.riralab.tmpl.imgui.core.config.ConfigContract
+import com.riralab.tmpl.imgui.domain.model.TargetPackage
 
 class ConfigBridgeProvider : ContentProvider() {
 
@@ -20,10 +28,22 @@ class ConfigBridgeProvider : ContentProvider() {
         return true
     }
 
-    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? = when (method) {
-        ConfigContract.METHOD_SNAPSHOT -> snapshotBundle()
-        ConfigContract.METHOD_REPORT_HOOK -> recordHookAttachment(arg, extras)
-        else -> null
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val ctx = context ?: return null
+        if (!isAuthorizedCaller(ctx)) {
+            return null
+        }
+        return when (method) {
+            ConfigContract.METHOD_SNAPSHOT -> snapshotBundle()
+            ConfigContract.METHOD_REPORT_HOOK -> recordHookAttachment(arg, extras)
+            else -> null
+        }
+    }
+
+    private fun isAuthorizedCaller(ctx: android.content.Context): Boolean {
+        if (Binder.getCallingUid() == Process.myUid()) return true
+        val caller = callingPackage ?: return false
+        return caller == ctx.packageName || caller in TargetPackage.ALL
     }
 
     private fun recordHookAttachment(arg: String?, extras: Bundle?): Bundle {

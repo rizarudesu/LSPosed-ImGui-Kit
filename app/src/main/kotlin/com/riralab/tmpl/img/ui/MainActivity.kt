@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 package com.riralab.tmpl.imgui.ui
 
 import android.content.Context
@@ -181,6 +186,11 @@ private fun HomeScreen(
             Text(
                 text = stringResource(R.string.home_subtitle),
                 style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.launcher_footer_credit),
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -455,6 +465,7 @@ private fun rememberResolvedLaunchTarget(
     refreshKey: Int,
 ): ResolvedInstalledApp? {
     val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
     val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
     val resolved by produceState<ResolvedInstalledApp?>(
         initialValue = null,
@@ -466,7 +477,7 @@ private fun rememberResolvedLaunchTarget(
         } else {
             withContext(Dispatchers.IO) {
                 candidatePackages.firstNotNullOfOrNull { pkg ->
-                    resolveInstalledApp(context, pkg, iconSizePx)?.takeIf { it.hasLaunchIntent }
+                    resolveInstalledApp(appContext, pkg, iconSizePx)?.takeIf { it.hasLaunchIntent }
                 }
             }
         }
@@ -480,6 +491,7 @@ private fun rememberResolvedTargetApp(
     refreshKey: Int,
 ): ResolvedTargetApp {
     val context = LocalContext.current
+    val appContext = context.applicationContext ?: context
     val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
     val resolved by produceState(
         initialValue = ResolvedTargetApp(appName = packageName, icon = null),
@@ -487,7 +499,7 @@ private fun rememberResolvedTargetApp(
         refreshKey,
     ) {
         value = withContext(Dispatchers.IO) {
-            resolveInstalledApp(context, packageName, iconSizePx)?.let {
+            resolveInstalledApp(appContext, packageName, iconSizePx)?.let {
                 ResolvedTargetApp(appName = it.appName, icon = it.icon)
             } ?: ResolvedTargetApp(appName = packageName, icon = null)
         }

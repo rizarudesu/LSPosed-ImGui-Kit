@@ -5,16 +5,16 @@
 [![Target](https://img.shields.io/badge/Target-com.kiloo.subwaysurf-10b981.svg)](#subway-surfers-features-arm64-v8a)
 [![ABI](https://img.shields.io/badge/ABI-arm64--v8a-f59e0b.svg)](#requirements-build-and-tests)
 
-`LSPosed-ImGui-Kit` is an Android LSPosed module (`com.riralab.tmpl.imgui`) built by **Rizaru-Riralabs** for injecting a native Dear ImGui overlay into **Subway Surfers** (`com.kiloo.subwaysurf`) without modifying or repacking the target APK. It combines a 9-module Kotlin clean-architecture launcher, a dedicated package hook runtime, a touch-enabled Dear ImGui v1.93.2 overlay (`libxposedmenu.so`), and an `arm64-v8a` IL2CPP hook suite.
+`LSPosed-ImGui-Kit` is an Android LSPosed module (`com.riralab.tmpl.imgui`) built by **Rizaru-Riralabs** for injecting a native Dear ImGui overlay into **Subway Surfers** (`com.kiloo.subwaysurf`) without modifying or repacking the target APK. It combines a 9-module Kotlin clean-architecture launcher, a dedicated package hook runtime, a touch-enabled Dear ImGui v1.93.2 overlay (`librizarurira.so`), and an `arm64-v8a` IL2CPP hook suite.
 
 ## Highlights
 
-- **Single-target hook routing:** `XposedEntry` hooks `Instrumentation.callApplicationOnCreate` with an `AtomicBoolean` guard, filters to the main process, and routes `com.kiloo.subwaysurf` directly to `SubwaySurfHooker` via `AppHookCatalog`. Other packages are ignored.
+- **Single-target hook routing:** `XposedEntry` filters packages early via `AppHookCatalog`, guards `Instrumentation.callApplicationOnCreate` with companion `AtomicBoolean` flags, skips non-main processes, and routes `com.kiloo.subwaysurf` directly to `SubwaySurfHooker`.
 - **Jetpack Compose launcher:** `MainActivity` displays LSPosed activation state, verified hooker status, an activation switch (`FeatureKey.IMGUI_ACTIVATED`), and the detected target app name, icon, and launch shortcut.
-- **Safer native `.so` loading:** `NativeImGuiLoader` checks `Process.is64Bit()` to pick `SUPPORTED_64_BIT_ABIS` or `SUPPORTED_32_BIT_ABIS`, stages `libxposedmenu.so` into `codeCacheDir` with an atomic `renameTo`, and invokes `nativeInit(appContext, gameClassLoader)`.
-- **Target `ClassLoader` resolution & input hooking:** `resolveUnityPlayer(env, gameClassLoader)` resolves `UnityPlayer` from the game's `ClassLoader`, hooks both `nativeInjectEvent` signatures (`(InputEvent)Z` and `(InputEvent, I)Z`), and guards `hack_thread` with `std::atomic<bool>`.
-- **IPC config & hook status bridge:** `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE`) pairs with `ConfigReader` (`XSharedPreferences` with `ContentProvider` fallback via `ConfigBridgeProvider`) and `HookStatusReporter`.
-- **Responsive ImGui overlay & thread safety:** Dear ImGui v1.93.2 (`MenuTheme.h`, `MenuWidgets.h`, `Menu.h`) provides DP-based scaling, a draggable minimized pill (`SUBWAY MOD [N]`), animated switches, `-`/`+` stepper sliders, toast alerts, and `std::atomic` action queues drained on the Unity main thread (`UnityTimeManager::Update`).
+- **Safer native `.so` loading:** `NativeImGuiLoader` checks `Process.is64Bit()` to pick `SUPPORTED_64_BIT_ABIS` or `SUPPORTED_32_BIT_ABIS`, stages `librizarurira.so` into `codeCacheDir` with an atomic `renameTo` (cleaning up `.tmp` on failure), and invokes `nativeInit(appContext, gameClassLoader)`.
+- **Target `ClassLoader` resolution & hardened JNI input:** `resolveUnityPlayer(env, gameClassLoader)` resolves `UnityPlayer` from the game's `ClassLoader`, caches `MotionEvent` and `KeyEvent` classes as `GlobalRef`s with JNI exception guards, hooks both `nativeInjectEvent` signatures (`(InputEvent)Z` and `(InputEvent, I)Z`), and auto-detaches attached threads on exit.
+- **IPC config & caller-checked bridge:** `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE`) pairs with `ConfigReader` (`XSharedPreferences` with `ContentProvider` fallback via `ConfigBridgeProvider`) and `HookStatusReporter`. `ConfigBridgeProvider` restricts calls to `com.kiloo.subwaysurf`, the module itself, or same-UID callers.
+- **Thread-safe ImGui overlay & EGL recovery:** Dear ImGui v1.93.2 (`MenuTheme.h`, `MenuWidgets.h`, `Menu.h`) provides DP-based scaling, a static bottom-left HUD watermark, a draggable minimized pill (`RIZARU MOD [N]`), animated switches, `-`/`+` stepper sliders, toast alerts, `g_imguiMutex` input/render synchronization, `EGLContext` recreation recovery, and `std::atomic` states and queues drained on the Unity main thread (`UnityTimeManager::Update`).
 - **Self-contained native dependencies:** Dear ImGui, Dobby, and KittyMemory are vendored as source trees, so a standard `git clone` builds with no submodule setup.
 
 ## Subway Surfers features (`arm64-v8a`)
@@ -48,7 +48,7 @@ All features are toggled and tuned in-game from the 5-tab overlay (`app/src/main
 
 ### Presets tab
 - One-tap presets (`God Runner`, `Coin Farmer`, `Max Chaos`, `Reset All`) update toggles and multipliers together.
-- Runtime diagnostics print the `libil2cpp.so` base address, captured hook status (`Motor`, `Power`, `Wallet`), and the active mod count.
+- Runtime diagnostics print the author (`Rizaru-Riralabs`), library (`librizarurira.so`), `libil2cpp.so` base address, captured hook status (`Motor`, `Power`, `Wallet`), and the active mod count.
 
 ## Module architecture
 
@@ -81,9 +81,9 @@ Dependencies point strictly inward toward `domain` and `core`. The `domain` and 
 gradle help
 
 # Run JVM and Android unit tests
-gradle :domain:test :hook:api:testDebugUnitTest :hook:runtime:testDebugUnitTest :app:testDebugUnitTest
+gradle :domain:test :hook:api:testDebugUnitTest :hook:runtime:testDebugUnitTest :hook:feature:subwaysurf:testDebugUnitTest :app:testDebugUnitTest
 
-# Build the debug APK and compile libxposedmenu.so (arm64-v8a and armeabi-v7a)
+# Build the debug APK and compile librizarurira.so (arm64-v8a)
 gradle :app:assembleDebug
 ```
 
@@ -115,7 +115,7 @@ flowchart LR
 
 1. `XposedEntry` hooks `Instrumentation.callApplicationOnCreate` inside the target app and dispatches a `HookContext` through `HookDispatcher`.
 2. `AppHookCatalog` matches `com.kiloo.subwaysurf` to `SubwaySurfHooker`. Any other package returns `null` and is ignored.
-3. If `Activated (ImGui Menu)` is enabled in the launcher app, `NativeImGuiLoader` copies `libxposedmenu.so` into the game's `codeCacheDir`, calls `System.load`, and invokes `nativeInit(appContext, gameClassLoader)`.
+3. If `Activated (ImGui Menu)` is enabled in the launcher app, `NativeImGuiLoader` copies `librizarurira.so` into the game's `codeCacheDir`, calls `System.load`, and invokes `nativeInit(appContext, gameClassLoader)`.
 4. `hack_thread` waits for `libil2cpp.so` and `libunity.so`, hooks `nativeInjectEvent` for touch input, runs `Pointers()`, `InitPatches()`, and `Hooks()` once, and hooks `eglSwapBuffers` to render `DrawMenu()` and apply `Patches()` every frame.
 
 ### File ownership: what to change vs. what to keep
@@ -140,24 +140,24 @@ To add a new mod feature (for example, a toggle or multiplier inside the ImGui o
 
 #### 1. Declare state in `app/src/main/cpp/Game/GameValues.h`
 
-Add your flag or numeric value inside `namespace GameValues`, then include it in `ActiveFeatureCount()` and `ResetAll()`:
+Add your `std::atomic` flag or numeric value inside `namespace GameValues`, then include it in `ActiveFeatureCount()` and `ResetAll()`. `MenuWidgets` provides `std::atomic<bool>*`, `std::atomic<float>*`, and `std::atomic<int>*` overloads so render-thread UI edits and Unity main-thread hook reads remain race-free:
 
 ```cpp
 // Inside namespace GameValues
-inline bool feature_my_mod = false;
-inline float my_mod_scale = 2.0f;
+inline std::atomic<bool> feature_my_mod{false};
+inline std::atomic<float> my_mod_scale{2.0f};
 ```
 
 ```cpp
 // Inside ActiveFeatureCount()
-if (feature_my_mod) ++count;
+if (feature_my_mod.load()) ++count;
 
 // Inside ResetAll()
-feature_my_mod = false;
-my_mod_scale = 2.0f;
+feature_my_mod.store(false);
+my_mod_scale.store(2.0f);
 ```
 
-If you need a button that triggers a one-shot game call, use `std::atomic` (see `pending_power_spawn` and `pending_add_currency_type` in `GameValues.h`).
+If you need a button that triggers a one-shot game call, use `std::atomic` (see `pending_power_spawn` and `pending_add_currency` / `QueueAddCurrency()` in `GameValues.h`).
 
 #### 2. Add pointers, hooks, or patches in `app/src/main/cpp/Game/`
 
@@ -195,7 +195,7 @@ inline void Hooks() {
 
 ```cpp
 inline void InitPatches() {
-    // Runs once when libxposedmenu.so initializes
+    // Runs once when librizarurira.so initializes
     // PATCH("0x123456", "C0035FD6");
 }
 
@@ -278,12 +278,12 @@ If you want a feature switch in the Android Jetpack Compose app (`MainActivity`)
 - **App ID and IPC authority:** update `namespace` and `applicationId` in `app/build.gradle.kts`, and keep `ConfigContract.AUTHORITY` in `core/config/src/main/kotlin/com/riralab/tmpl/img/core/config/ConfigContract.kt` aligned with `${applicationId}.config`.
 - **JNI symbol coupling:** `NativeImGuiLoader.nativeInit` maps directly to `Java_com_riralab_tmpl_imgui_hook_runtime_NativeImGuiLoader_nativeInit` in `app/src/main/cpp/main.cpp`. If you move or rename `NativeImGuiLoader`, update that C++ function name to match.
 - **LSPosed entry point:** keep `app/src/main/assets/xposed_init` pointing to the exact class name of `XposedEntry`.
-- **Native ABIs:** `abiFilters` in `app/build.gradle.kts` builds `arm64-v8a` and `armeabi-v7a`. Remove `armeabi-v7a` if you only ship 64-bit hooks, or add `#elif defined(__arm__)` branches in `Hooks.h` and `Pointers.h` to support 32-bit targets.
+- **Native ABIs:** `abiFilters` in `app/build.gradle.kts` builds `arm64-v8a`. Add `"armeabi-v7a"` alongside `#elif defined(__arm__)` branches in `Hooks.h` and `Pointers.h` only if you target 32-bit builds.
 
 #### Native helper macros (`app/src/main/cpp/include/Misc.h`)
 
 - `OFFSET("0x...")` resolves `g_il2cppBaseMap.startAddress + 0x...`.
-- `HOOK("0x...", hook_fn, old_fn)` installs a Dobby hook relative to `libil2cpp.so`.
+- `HOOK("0x...", hook_fn, old_fn)` installs a Dobby hook relative to `libil2cpp.so` via `installHook(...)` and logs errors with `LOGE` on failure.
 - `HOOKD("0x...", fn)` is shorthand when the hook is named `fn` and the trampoline is `old_fn`.
 - `HOOKD_ABS(addr, fn)` hooks an absolute address (used for `nativeInjectEvent` in `main.cpp`).
 - `HOOKD_NORIG("0x...", fn)` hooks without saving an original function pointer.

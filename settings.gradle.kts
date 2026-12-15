@@ -30,7 +30,7 @@ dependencyResolutionManagement {
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
-rootProject.name = "imgui-template"
+rootProject.name = "LSPosed-ImGui-Kit"
 
 include(
     ":app",

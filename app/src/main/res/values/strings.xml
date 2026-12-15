@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">RIRALabs - Mods</string>
-    <string name="module_description">Template modul LSPosed dengan clean architecture.</string>
+    <string name="module_description">Modul LSPosed overlay Dear ImGui untuk Subway Surfers oleh Rizaru-Riralabs.</string>
     <string name="home_title">RIRALabs - Mods</string>
     <string name="home_subtitle">Di LSPosed Manager, aktifkan Enable module lalu centang aplikasi target itu sendiri (bukan System Framework), kemudian restart aplikasi target.</string>
     <string name="lsp_status_inactive_title">Modul LSPosed belum aktif</string>
@@ -25,4 +25,5 @@
     <string name="action_clear_target">Reset</string>
     <string name="action_refresh">Muat ulang</string>
     <string name="badge_hook_dedicated">Hook khusus</string>
+    <string name="launcher_footer_credit">LSPosed-ImGui-Kit • Rizaru-Riralabs (MIT)</string>
 </resources>

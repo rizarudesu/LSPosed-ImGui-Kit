@@ -8,7 +8,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security issue in the module launcher, `ConfigBridgeProvider`, `NativeImGuiLoader`, or the native `libxposedmenu.so` loader, please avoid posting exploit details in public issues before a fix is available.
+If you discover a security issue in the module launcher, `ConfigBridgeProvider`, `NativeImGuiLoader`, or the native `librizarurira.so` loader, please avoid posting exploit details in public issues before a fix is available.
 
 Contact the maintainer directly:
 

@@ -12,4 +12,7 @@ dependencies {
     implementation(projects.domain)
     implementation(projects.core.common)
     compileOnly(libs.xposed.api)
+
+    testImplementation(projects.core.testing)
+    testImplementation(libs.bundles.test.unit)
 }

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 #pragma once
 
 #include <atomic>
@@ -12,58 +17,66 @@ namespace GameValues {
     // -------------------------------------------------------------------------
     // Player & Movement
     // -------------------------------------------------------------------------
-    inline bool feature_god_mode = false;       // Kebal tabrakan / tanpa stumble & death
-    inline bool feature_ghost_mode = false;     // Tembus rintangan (ColliderEnable = false)
-    inline bool feature_infinite_jump = false;  // Lompat udara tanpa batas
-    inline bool feature_high_jump = false;      // Pengali tinggi lompatan
-    inline float jump_multiplier = 1.6f;        // 1.0x - 5.0x
-    inline bool feature_low_gravity = false;    // Gravitasi kustom (moon jump)
-    inline float gravity_multiplier = 0.55f;    // 0.2x - 2.0x
-    inline bool feature_speed_hack = false;     // Pengali kecepatan lari karakter
-    inline float speed_multiplier = 1.5f;       // 1.0x - 6.0x
-    inline bool feature_time_scale = false;     // Pengali kecepatan waktu game (Unity TimeScale)
-    inline float time_scale = 1.5f;             // 0.25x - 4.0x
-    inline bool feature_fast_lane = false;      // Perpindahan jalur instan / super responsif
+    inline std::atomic<bool> feature_god_mode{false};       // Kebal tabrakan / tanpa stumble & death
+    inline std::atomic<bool> feature_ghost_mode{false};     // Tembus rintangan (ColliderEnable = false)
+    inline std::atomic<bool> feature_infinite_jump{false};  // Lompat udara tanpa batas
+    inline std::atomic<bool> feature_high_jump{false};      // Pengali tinggi lompatan
+    inline std::atomic<float> jump_multiplier{1.6f};        // 1.0x - 5.0x
+    inline std::atomic<bool> feature_low_gravity{false};    // Gravitasi kustom (moon jump)
+    inline std::atomic<float> gravity_multiplier{0.55f};    // 0.2x - 2.0x
+    inline std::atomic<bool> feature_speed_hack{false};     // Pengali kecepatan lari karakter
+    inline std::atomic<float> speed_multiplier{1.5f};       // 1.0x - 6.0x
+    inline std::atomic<bool> feature_time_scale{false};     // Pengali kecepatan waktu game (Unity TimeScale)
+    inline std::atomic<float> time_scale{1.5f};             // 0.25x - 4.0x
+    inline std::atomic<bool> feature_fast_lane{false};      // Perpindahan jalur instan / super responsif
 
     // -------------------------------------------------------------------------
     // Powerups & In-Run
     // -------------------------------------------------------------------------
-    inline bool feature_infinite_powerups = false;          // Tahan durasi powerup aktif
-    inline bool infinite_powerups_include_flight = false;   // Ikut tahan durasi Jetpack
-    inline bool feature_powerup_duration_mult = false;      // Pengali durasi awal powerup
-    inline float powerup_duration_mult = 3.0f;              // 1.0x - 10.0x
-    inline bool feature_auto_magnet = false;                // Magnet aktif otomatis saat berlari
+    inline std::atomic<bool> feature_infinite_powerups{false};          // Tahan durasi powerup aktif
+    inline std::atomic<bool> infinite_powerups_include_flight{false};   // Ikut tahan durasi Jetpack
+    inline std::atomic<bool> feature_powerup_duration_mult{false};      // Pengali durasi awal powerup
+    inline std::atomic<float> powerup_duration_mult{3.0f};              // 1.0x - 10.0x
+    inline std::atomic<bool> feature_auto_magnet{false};                // Magnet aktif otomatis saat berlari
 
     // -------------------------------------------------------------------------
     // Economy & Score
     // -------------------------------------------------------------------------
-    inline bool feature_unlimited_currency = false; // Saldo berlimpah + belanja tanpa berkurang
-    inline bool feature_free_revive = false;        // Key revive gratis tanpa mengurangi key
-    inline bool feature_coin_multiplier = false;    // Pengali koin per pickup di dalam run
-    inline int coin_multiplier = 10;                // 1x - 100x
-    inline bool feature_score_multiplier = false;   // Override skor multiplier kustom
-    inline int score_multiplier = 100;              // 30x - 500x
+    inline std::atomic<bool> feature_unlimited_currency{false}; // Saldo berlimpah + belanja tanpa berkurang
+    inline std::atomic<bool> feature_free_revive{false};        // Key revive gratis tanpa mengurangi key
+    inline std::atomic<bool> feature_coin_multiplier{false};    // Pengali koin per pickup di dalam run
+    inline std::atomic<int> coin_multiplier{10};                // 1x - 100x
+    inline std::atomic<bool> feature_score_multiplier{false};   // Override skor multiplier kustom
+    inline std::atomic<int> score_multiplier{100};              // 30x - 500x
 
     // -------------------------------------------------------------------------
     // Unlocks & Ads
     // -------------------------------------------------------------------------
-    inline bool feature_unlock_all_characters = false; // Buka semua karakter & outfit
-    inline bool feature_unlock_all_boards = false;     // Buka semua hoverboard & upgrade
-    inline bool feature_no_ads = false;                // Blokir interstitial & banner ads
-    inline bool feature_free_rewarded_ads = false;     // Klaim rewarded ad instan tanpa menonton
+    inline std::atomic<bool> feature_unlock_all_characters{false}; // Buka semua karakter & outfit
+    inline std::atomic<bool> feature_unlock_all_boards{false};     // Buka semua hoverboard & upgrade
+    inline std::atomic<bool> feature_no_ads{false};                // Blokir interstitial & banner ads
+    inline std::atomic<bool> feature_free_rewarded_ads{false};     // Klaim rewarded ad instan tanpa menonton
 
     // -------------------------------------------------------------------------
     // Thread-Safe Action Queue (Render Thread -> Unity Main Thread)
     // -------------------------------------------------------------------------
-    inline std::atomic<int> pending_power_spawn{0};         // PowerType enum value, 0 = none
-    inline std::atomic<int> pending_add_currency_type{0};   // CurrencyType enum value, 0 = none
-    inline std::atomic<int> pending_add_currency_amount{0}; // Jumlah currency yang ditambahkan
+    inline std::atomic<int> pending_power_spawn{0};       // PowerType enum value, 0 = none
+    inline std::atomic<uint64_t> pending_add_currency{0}; // High 32 = type, Low 32 = amount
     inline std::atomic<bool> time_scale_dirty{false};
     inline std::atomic<bool> ghost_mode_dirty{false};
     inline std::atomic<bool> ghost_restore_pending{false};
     inline std::atomic<bool> game_collider_enable{true};
-    inline int ghost_restore_wait_frames = 0;
-    inline int god_unstick_frames = 0;
+    inline std::atomic<int> ghost_restore_wait_frames{0};
+    inline std::atomic<int> god_unstick_frames{0};
+
+    inline void QueueAddCurrency(int32_t type, int32_t amount) {
+        if (type <= 0 || amount <= 0) {
+            return;
+        }
+        uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(type)) << 32) |
+                          static_cast<uint64_t>(static_cast<uint32_t>(amount));
+        pending_add_currency.store(packed, std::memory_order_release);
+    }
 
     // Captured runtime pointers (thread-safe status indicators for UI)
     inline std::atomic<void *> cached_wallet_model{nullptr};
@@ -141,8 +154,8 @@ namespace GameValues {
 
         ghost_mode_dirty.store(true);
         ghost_restore_pending.store(true);
-        ghost_restore_wait_frames = 0;
-        god_unstick_frames = 0;
+        ghost_restore_wait_frames.store(0);
+        god_unstick_frames.store(0);
         time_scale_dirty.store(true);
         ShowToast("All features reset to default");
     }

@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -17,12 +22,14 @@ inline void hook_UnityTimeManager_Update(void *instance, const void *method) {
 
     // Proses antrean inject currency persisten secara aman di Unity Main Thread
     void *wallet = GameValues::cached_wallet_model.load();
-    int currencyType = GameValues::pending_add_currency_type.load();
-    if (wallet != nullptr && currencyType != 0 && WalletModel_AddCurrency.isValid()) {
-        int type = GameValues::pending_add_currency_type.exchange(0);
-        int amount = GameValues::pending_add_currency_amount.exchange(0);
-        if (type != 0 && amount > 0) {
-            WalletModel_AddCurrency(wallet, type, amount, 0, 0, nullptr);
+    if (wallet != nullptr && WalletModel_AddCurrency.isValid()) {
+        uint64_t packed = GameValues::pending_add_currency.exchange(0, std::memory_order_acq_rel);
+        if (packed != 0) {
+            int32_t type = static_cast<int32_t>(packed >> 32);
+            int32_t amount = static_cast<int32_t>(packed & 0xFFFFFFFFULL);
+            if (type > 0 && amount > 0) {
+                WalletModel_AddCurrency(wallet, type, amount, 0, 0, nullptr);
+            }
         }
     }
 
@@ -32,7 +39,7 @@ inline void hook_UnityTimeManager_Update(void *instance, const void *method) {
         Time_set_timeScale.isValid()) {
         float current = Time_get_timeScale(nullptr);
         if (current > 0.01f) {
-            float target = GameValues::feature_time_scale ? GameValues::time_scale : 1.0f;
+            float target = GameValues::feature_time_scale.load() ? GameValues::time_scale.load() : 1.0f;
             Time_set_timeScale(target, nullptr);
         }
     }
@@ -114,8 +121,8 @@ inline void RestoreCharacterCollision(void *motor) {
 inline void (*old_CharacterMotor_StartMotor)(void *instance, float elapsedRunTime, const void *method) = nullptr;
 inline void hook_CharacterMotor_StartMotor(void *instance, float elapsedRunTime, const void *method) {
     GameValues::game_collider_enable.store(true);
-    GameValues::god_unstick_frames = 0;
-    GameValues::ghost_restore_wait_frames = 0;
+    GameValues::god_unstick_frames.store(0);
+    GameValues::ghost_restore_wait_frames.store(0);
     if (!GameValues::feature_ghost_mode) {
         GameValues::ghost_restore_pending.store(false);
     }
@@ -125,8 +132,10 @@ inline void hook_CharacterMotor_StartMotor(void *instance, float elapsedRunTime,
 inline void (*old_CharacterMotor_ResetMotor)(void *instance, bool soft, const void *method) = nullptr;
 inline void hook_CharacterMotor_ResetMotor(void *instance, bool soft, const void *method) {
     GameValues::game_collider_enable.store(true);
-    GameValues::god_unstick_frames = 0;
-    GameValues::ghost_restore_wait_frames = 0;
+    GameValues::god_unstick_frames.store(0);
+    GameValues::ghost_restore_wait_frames.store(0);
+    GameValues::cached_character_motor.store(nullptr);
+    GameValues::motor_ready.store(false);
     if (!GameValues::feature_ghost_mode) {
         GameValues::ghost_restore_pending.store(false);
     }
@@ -144,36 +153,36 @@ inline void hook_CharacterMotor_UpdateMovement(void *instance, const void *metho
         if (GameValues::feature_ghost_mode) {
             GameValues::ghost_mode_dirty.store(false);
             GameValues::ghost_restore_pending.store(false);
-            GameValues::ghost_restore_wait_frames = 0;
-            GameValues::god_unstick_frames = 0;
+            GameValues::ghost_restore_wait_frames.store(0);
+            GameValues::god_unstick_frames.store(0);
             if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
                 CharacterController_set_detectCollisions(controller, false, nullptr);
             }
-        } else if (GameValues::god_unstick_frames > 0) {
-            --GameValues::god_unstick_frames;
-            ++GameValues::ghost_restore_wait_frames;
+        } else if (GameValues::god_unstick_frames.load() > 0) {
+            int remainingUnstick = GameValues::god_unstick_frames.fetch_sub(1) - 1;
+            int waitFrames = GameValues::ghost_restore_wait_frames.fetch_add(1) + 1;
             const bool keepBypass =
-                (GameValues::god_unstick_frames > 0 || IsCharacterOverlappingObstacle(instance)) &&
-                GameValues::ghost_restore_wait_frames < 90;
+                (remainingUnstick > 0 || IsCharacterOverlappingObstacle(instance)) &&
+                waitFrames < 90;
             if (keepBypass) {
                 if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
                     CharacterController_set_detectCollisions(controller, false, nullptr);
                 }
             } else {
-                GameValues::god_unstick_frames = 0;
-                GameValues::ghost_restore_wait_frames = 0;
+                GameValues::god_unstick_frames.store(0);
+                GameValues::ghost_restore_wait_frames.store(0);
                 RestoreCharacterCollision(instance);
             }
         } else if (GameValues::ghost_restore_pending.load() || GameValues::ghost_mode_dirty.exchange(false)) {
             GameValues::ghost_restore_pending.store(true);
-            ++GameValues::ghost_restore_wait_frames;
-            if (IsCharacterOverlappingObstacle(instance) && GameValues::ghost_restore_wait_frames < 120) {
+            int waitFrames = GameValues::ghost_restore_wait_frames.fetch_add(1) + 1;
+            if (IsCharacterOverlappingObstacle(instance) && waitFrames < 120) {
                 if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
                     CharacterController_set_detectCollisions(controller, false, nullptr);
                 }
             } else {
                 GameValues::ghost_restore_pending.store(false);
-                GameValues::ghost_restore_wait_frames = 0;
+                GameValues::ghost_restore_wait_frames.store(0);
                 RestoreCharacterCollision(instance);
             }
         }
@@ -330,7 +339,7 @@ inline void hook_CharacterStumble_StumbleType(void *instance, int32_t group, int
 
 inline bool (*old_CharacterCollision_get_ColliderEnable)(void *instance, const void *method) = nullptr;
 inline bool hook_CharacterCollision_get_ColliderEnable(void *instance, const void *method) {
-    if (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames > 0) {
+    if (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames.load() > 0) {
         return GameValues::game_collider_enable.load();
     }
     return old_CharacterCollision_get_ColliderEnable(instance, method);
@@ -341,7 +350,7 @@ inline void hook_CharacterCollision_set_ColliderEnable(void *instance, bool valu
     GameValues::game_collider_enable.store(value);
     old_CharacterCollision_set_ColliderEnable(instance, value, method);
     if (instance != nullptr &&
-        (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames > 0)) {
+        (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames.load() > 0)) {
         void *controller = GetField<void *>(instance, 0x30);
         if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
             CharacterController_set_detectCollisions(controller, false, nullptr);
@@ -358,8 +367,8 @@ inline void hook_CharacterCollision_OnControllerColliderHit(void *instance, void
         // ControllerColliderHit.m_Normal (0x2C) -> .z (0x34)
         float normalZ = GetField<float>(hit, 0x34);
         if (normalZ < -0.8f) {
-            GameValues::god_unstick_frames = 15;
-            GameValues::ghost_restore_wait_frames = 0;
+            GameValues::god_unstick_frames.store(15);
+            GameValues::ghost_restore_wait_frames.store(0);
             if (CharacterCollision_ClearImpactFrame.isValid()) {
                 CharacterCollision_ClearImpactFrame(instance, nullptr);
             }
@@ -541,7 +550,8 @@ inline int32_t hook_RunSessionData_ConsumeKeysAndGetRemaining(void *instance, in
 inline void (*old_RunSessionData_AddCoins)(void *instance, int32_t coins, const void *method) = nullptr;
 inline void hook_RunSessionData_AddCoins(void *instance, int32_t coins, const void *method) {
     if (GameValues::feature_coin_multiplier && coins > 0) {
-        coins *= GameValues::coin_multiplier;
+        int64_t scaled = static_cast<int64_t>(coins) * static_cast<int64_t>(GameValues::coin_multiplier.load());
+        coins = static_cast<int32_t>(std::min<int64_t>(scaled, INT32_MAX));
     }
     old_RunSessionData_AddCoins(instance, coins, method);
 }
@@ -550,7 +560,7 @@ inline int32_t (*old_ScoreMultiplierManager_get_BaseMultiplierSum)(void *instanc
 inline int32_t hook_ScoreMultiplierManager_get_BaseMultiplierSum(void *instance, const void *method) {
     int32_t orig = old_ScoreMultiplierManager_get_BaseMultiplierSum(instance, method);
     if (GameValues::feature_score_multiplier) {
-        return std::max(orig, GameValues::score_multiplier);
+        return std::max<int32_t>(orig, GameValues::score_multiplier.load());
     }
     return orig;
 }
@@ -559,7 +569,7 @@ inline int32_t (*old_CoreRunMultiplier_get_TotalValue)(void *instance, const voi
 inline int32_t hook_CoreRunMultiplier_get_TotalValue(void *instance, const void *method) {
     int32_t orig = old_CoreRunMultiplier_get_TotalValue(instance, method);
     if (GameValues::feature_score_multiplier) {
-        return std::max(orig, GameValues::score_multiplier);
+        return std::max<int32_t>(orig, GameValues::score_multiplier.load());
     }
     return orig;
 }
@@ -573,6 +583,11 @@ inline void hook_CoreRunnerManager_StartRun(void *instance, const void *method) 
 inline void (*old_CoreRunnerManager_FinishGame)(void *instance, const void *method) = nullptr;
 inline void hook_CoreRunnerManager_FinishGame(void *instance, const void *method) {
     GameValues::in_active_run.store(false);
+    GameValues::motor_ready.store(false);
+    GameValues::power_ready.store(false);
+    GameValues::cached_character_motor.store(nullptr);
+    GameValues::cached_character_power.store(nullptr);
+    GameValues::pending_power_spawn.store(0);
     old_CoreRunnerManager_FinishGame(instance, method);
 }
 

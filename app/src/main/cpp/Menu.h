@@ -1,3 +1,8 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 #pragma once
 
 #include <algorithm>
@@ -33,6 +38,18 @@ inline void EnsureResponsiveScale() {
     }
 }
 
+inline void DrawStaticWatermark(float s) {
+    ImGuiIO &io = ImGui::GetIO();
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) return;
+
+    const char *watermark = "Rizaru-Riralabs | LSPosed-ImGui-Kit";
+    float fontSize = ImGui::GetFontSize() * 0.78f;
+    ImVec2 pos(14.0f * s, io.DisplaySize.y - 22.0f * s);
+    ImDrawList *bg = ImGui::GetBackgroundDrawList();
+    bg->AddText(ImGui::GetFont(), fontSize, ImVec2(pos.x + 1.0f, pos.y + 1.0f), IM_COL32(0, 0, 0, 150), watermark);
+    bg->AddText(ImGui::GetFont(), fontSize, pos, IM_COL32(230, 240, 255, 165), watermark);
+}
+
 inline void DrawMinimizedPill(float s) {
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(14.0f * s, 44.0f * s), ImGuiCond_FirstUseEver);
@@ -52,9 +69,9 @@ inline void DrawMinimizedPill(float s) {
         int activeCount = GameValues::ActiveFeatureCount();
         char pillLabel[48];
         if (activeCount > 0) {
-            std::snprintf(pillLabel, sizeof(pillLabel), "  SUBWAY MOD  [%d]", activeCount);
+            std::snprintf(pillLabel, sizeof(pillLabel), "  RIZARU MOD  [%d]", activeCount);
         } else {
-            std::snprintf(pillLabel, sizeof(pillLabel), "  SUBWAY MOD");
+            std::snprintf(pillLabel, sizeof(pillLabel), "  RIZARU MOD");
         }
 
         ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -103,7 +120,7 @@ inline void DrawHeader(float s) {
     dl->AddCircleFilled(ImVec2(p.x + 14.0f * s, p.y + headerH * 0.5f), 2.3f * s, MenuTheme::ColTextPrimary());
 
     float titleY = p.y + 6.0f * s;
-    dl->AddText(ImVec2(p.x + 26.0f * s, titleY), MenuTheme::ColTextPrimary(), "SUBWAY SURFERS");
+    dl->AddText(ImVec2(p.x + 26.0f * s, titleY), MenuTheme::ColTextPrimary(), "SUBWAY SURFERS | Rizaru-Riralabs");
 
     bool inRun = GameValues::in_active_run.load();
     char subBuf[64];
@@ -441,8 +458,7 @@ inline void DrawTabEconomy(float s) {
             if (sameLine) ImGui::SameLine(0.0f, gap);
             if (MenuWidgets::ActionButton(label, ImVec2(btnW, btnH), col, s)) {
                 if (GameValues::wallet_ready.load()) {
-                    GameValues::pending_add_currency_amount.store(amount);
-                    GameValues::pending_add_currency_type.store(type);
+                    GameValues::QueueAddCurrency(type, amount);
                     char buf[64];
                     std::snprintf(buf, sizeof(buf), "Added %s", label);
                     GameValues::ShowToast(buf);
@@ -531,6 +547,8 @@ inline void DrawTabPresets(float s) {
 
     if (MenuWidgets::BeginCard("##card_diag", s)) {
         MenuWidgets::DrawSectionHeader("RUNTIME DIAGNOSTICS", MenuTheme::ColGold(), s);
+        ImGui::Text("Author       : Rizaru-Riralabs");
+        ImGui::Text("Library      : librizarurira.so");
         ImGui::Text("libil2cpp.so : 0x%llX", static_cast<unsigned long long>(g_il2cppBaseMap.startAddress));
         ImGui::Text("Motor Hook   : %s", GameValues::motor_ready.load() ? "Captured" : "Waiting Run");
         ImGui::Text("Power Hook   : %s", GameValues::power_ready.load() ? "Captured" : "Waiting Run");
@@ -543,6 +561,7 @@ inline void DrawTabPresets(float s) {
 inline void DrawMenu() {
     EnsureResponsiveScale();
     float s = g_lastUiScale;
+    DrawStaticWatermark(s);
 
     if (GameValues::toast_timer > 0.0f) {
         GameValues::toast_timer = (std::max)(0.0f, GameValues::toast_timer - ImGui::GetIO().DeltaTime);

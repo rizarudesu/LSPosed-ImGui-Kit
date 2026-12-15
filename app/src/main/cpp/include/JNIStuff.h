@@ -1,9 +1,25 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 #pragma once
 
 inline JavaVM *jvm = nullptr;
 inline jclass UnityPlayer_cls = nullptr;
 inline jfieldID UnityPlayer_CurrentActivity_fid = nullptr;
-inline jobject g_appContext = nullptr;
+
+namespace detail {
+struct JniThreadDetachGuard {
+    JavaVM *vm = nullptr;
+    bool attached = false;
+    ~JniThreadDetachGuard() {
+        if (attached && vm != nullptr) {
+            vm->DetachCurrentThread();
+        }
+    }
+};
+} // namespace detail
 
 inline JNIEnv *getEnv() {
     if (jvm == nullptr) {
@@ -11,18 +27,24 @@ inline JNIEnv *getEnv() {
     }
     JNIEnv *env = nullptr;
     int status = jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6);
-    if (status < 0) {
+    if (status == JNI_EDETACHED) {
         status = jvm->AttachCurrentThread(&env, nullptr);
         if (status < 0) {
             LOGE("Error getting JNIEnv");
             return nullptr;
         }
+        thread_local detail::JniThreadDetachGuard s_detachGuard;
+        s_detachGuard.vm = jvm;
+        s_detachGuard.attached = true;
+    } else if (status != JNI_OK) {
+        LOGE("GetEnv failed: %d", status);
+        return nullptr;
     }
     return env;
 }
 
 inline void resolveUnityPlayer(JNIEnv *env, jobject gameClassLoader) {
-    if (gameClassLoader == nullptr) {
+    if (UnityPlayer_cls != nullptr || env == nullptr || gameClassLoader == nullptr) {
         return;
     }
     jclass clCls = env->FindClass("java/lang/ClassLoader");
@@ -59,6 +81,13 @@ inline void resolveUnityPlayer(JNIEnv *env, jobject gameClassLoader) {
     }
 }
 
+inline void clearJniExceptionIfAny(JNIEnv *env, const char *where) {
+    if (env != nullptr && env->ExceptionCheck()) {
+        env->ExceptionClear();
+        LOGW("Cleared JNI exception in %s", where);
+    }
+}
+
 inline void displayKeyboard() {
     JNIEnv *env = getEnv();
     if (env == nullptr || UnityPlayer_cls == nullptr || UnityPlayer_CurrentActivity_fid == nullptr) {
@@ -66,29 +95,61 @@ inline void displayKeyboard() {
     }
 
     jobject activity = env->GetStaticObjectField(UnityPlayer_cls, UnityPlayer_CurrentActivity_fid);
-    if (activity == nullptr) {
+    if (env->ExceptionCheck() || activity == nullptr) {
+        clearJniExceptionIfAny(env, "displayKeyboard:activity");
         return;
     }
 
     jclass ctxCls = env->FindClass("android/content/Context");
+    if (env->ExceptionCheck() || ctxCls == nullptr) {
+        clearJniExceptionIfAny(env, "displayKeyboard:Context");
+        env->DeleteLocalRef(activity);
+        return;
+    }
+
     jfieldID imServiceFid = env->GetStaticFieldID(ctxCls, "INPUT_METHOD_SERVICE", "Ljava/lang/String;");
     jmethodID getSystemServiceMid = env->GetMethodID(ctxCls, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    if (env->ExceptionCheck() || imServiceFid == nullptr || getSystemServiceMid == nullptr) {
+        clearJniExceptionIfAny(env, "displayKeyboard:ContextIds");
+        env->DeleteLocalRef(ctxCls);
+        env->DeleteLocalRef(activity);
+        return;
+    }
+
     auto imServiceStr = static_cast<jstring>(env->GetStaticObjectField(ctxCls, imServiceFid));
-    jobject inputMethodManager = env->CallObjectMethod(activity, getSystemServiceMid, imServiceStr);
+    jobject inputMethodManager = imServiceStr != nullptr
+        ? env->CallObjectMethod(activity, getSystemServiceMid, imServiceStr)
+        : nullptr;
+    if (env->ExceptionCheck()) {
+        clearJniExceptionIfAny(env, "displayKeyboard:getSystemService");
+        if (inputMethodManager != nullptr) env->DeleteLocalRef(inputMethodManager);
+        if (imServiceStr != nullptr) env->DeleteLocalRef(imServiceStr);
+        env->DeleteLocalRef(ctxCls);
+        env->DeleteLocalRef(activity);
+        return;
+    }
 
     if (inputMethodManager != nullptr) {
         jclass immCls = env->FindClass("android/view/inputmethod/InputMethodManager");
-        jmethodID toggleSoftInputMid = env->GetMethodID(immCls, "toggleSoftInput", "(II)V");
-        env->CallVoidMethod(inputMethodManager, toggleSoftInputMid, 0, 2);
-        env->DeleteLocalRef(immCls);
+        jmethodID toggleSoftInputMid = immCls != nullptr
+            ? env->GetMethodID(immCls, "toggleSoftInput", "(II)V")
+            : nullptr;
+        if (!env->ExceptionCheck() && immCls != nullptr && toggleSoftInputMid != nullptr) {
+            env->CallVoidMethod(inputMethodManager, toggleSoftInputMid, 0, 2);
+        }
+        clearJniExceptionIfAny(env, "displayKeyboard:toggleSoftInput");
+        if (immCls != nullptr) env->DeleteLocalRef(immCls);
         env->DeleteLocalRef(inputMethodManager);
     }
 
-    env->DeleteLocalRef(imServiceStr);
+    if (imServiceStr != nullptr) env->DeleteLocalRef(imServiceStr);
     env->DeleteLocalRef(ctxCls);
     env->DeleteLocalRef(activity);
 }
 
+inline std::once_flag g_inputCacheOnce;
+inline jclass MotionEvent_cls = nullptr;
+inline jclass KeyEvent_cls = nullptr;
 inline jmethodID MotionEvent_getX = nullptr;
 inline jmethodID MotionEvent_getY = nullptr;
 inline jmethodID MotionEvent_getAction = nullptr;
@@ -97,66 +158,94 @@ inline jmethodID KeyEvent_getMetaState = nullptr;
 inline jmethodID KeyEvent_getAction = nullptr;
 inline jmethodID KeyEvent_getKeyCode = nullptr;
 
+inline void initInputJniCache(JNIEnv *env) {
+    std::call_once(g_inputCacheOnce, [env]() {
+        jclass localMotion = env->FindClass("android/view/MotionEvent");
+        if (!env->ExceptionCheck() && localMotion != nullptr) {
+            MotionEvent_cls = static_cast<jclass>(env->NewGlobalRef(localMotion));
+            MotionEvent_getX = env->GetMethodID(MotionEvent_cls, "getX", "()F");
+            MotionEvent_getY = env->GetMethodID(MotionEvent_cls, "getY", "()F");
+            MotionEvent_getAction = env->GetMethodID(MotionEvent_cls, "getAction", "()I");
+            env->DeleteLocalRef(localMotion);
+        }
+        clearJniExceptionIfAny(env, "initInputJniCache:MotionEvent");
+
+        jclass localKey = env->FindClass("android/view/KeyEvent");
+        if (!env->ExceptionCheck() && localKey != nullptr) {
+            KeyEvent_cls = static_cast<jclass>(env->NewGlobalRef(localKey));
+            KeyEvent_getAction = env->GetMethodID(KeyEvent_cls, "getAction", "()I");
+            KeyEvent_getKeyCode = env->GetMethodID(KeyEvent_cls, "getKeyCode", "()I");
+            KeyEvent_getUnicodeChar = env->GetMethodID(KeyEvent_cls, "getUnicodeChar", "(I)I");
+            KeyEvent_getMetaState = env->GetMethodID(KeyEvent_cls, "getMetaState", "()I");
+            env->DeleteLocalRef(localKey);
+        }
+        clearJniExceptionIfAny(env, "initInputJniCache:KeyEvent");
+    });
+}
+
 inline bool handleImGuiInputEvent(JNIEnv *env, jobject inputEvent) {
-    if (!init || inputEvent == nullptr) {
+    if (!init.load() || env == nullptr || inputEvent == nullptr) {
         return false;
     }
 
-    jclass motionEventCls = env->FindClass("android/view/MotionEvent");
-    jclass keyEventCls = env->FindClass("android/view/KeyEvent");
-    bool captured = false;
+    initInputJniCache(env);
 
-    if (motionEventCls != nullptr && env->IsInstanceOf(inputEvent, motionEventCls)) {
-        if (!MotionEvent_getX) {
-            MotionEvent_getX = env->GetMethodID(motionEventCls, "getX", "()F");
-        }
-        if (!MotionEvent_getY) {
-            MotionEvent_getY = env->GetMethodID(motionEventCls, "getY", "()F");
-        }
-        if (!MotionEvent_getAction) {
-            MotionEvent_getAction = env->GetMethodID(motionEventCls, "getAction", "()I");
-        }
-
+    if (MotionEvent_cls != nullptr &&
+        MotionEvent_getX != nullptr &&
+        MotionEvent_getY != nullptr &&
+        MotionEvent_getAction != nullptr &&
+        env->IsInstanceOf(inputEvent, MotionEvent_cls)) {
         float x = env->CallFloatMethod(inputEvent, MotionEvent_getX);
         float y = env->CallFloatMethod(inputEvent, MotionEvent_getY);
         int32_t eventAction = env->CallIntMethod(inputEvent, MotionEvent_getAction);
+        if (env->ExceptionCheck()) {
+            clearJniExceptionIfAny(env, "handleImGuiInputEvent:MotionEvent");
+            return false;
+        }
         int32_t maskedAction = eventAction & AMOTION_EVENT_ACTION_MASK;
 
+        std::lock_guard<std::mutex> lock(g_imguiMutex);
         ImGui_ImplAndroid_HandleInputEvent(x, y, maskedAction);
-        captured = ImGui::GetIO().WantCaptureMouse;
-    } else if (keyEventCls != nullptr && env->IsInstanceOf(inputEvent, keyEventCls)) {
-        ImGuiIO &io = ImGui::GetIO();
-        if (!KeyEvent_getAction) {
-            KeyEvent_getAction = env->GetMethodID(keyEventCls, "getAction", "()I");
-        }
-        if (!KeyEvent_getKeyCode) {
-            KeyEvent_getKeyCode = env->GetMethodID(keyEventCls, "getKeyCode", "()I");
-        }
+        return ImGui::GetIO().WantCaptureMouse;
+    }
+
+    if (KeyEvent_cls != nullptr &&
+        KeyEvent_getAction != nullptr &&
+        KeyEvent_getKeyCode != nullptr &&
+        env->IsInstanceOf(inputEvent, KeyEvent_cls)) {
         int32_t action = env->CallIntMethod(inputEvent, KeyEvent_getAction);
         int32_t keyCode = env->CallIntMethod(inputEvent, KeyEvent_getKeyCode);
+        if (env->ExceptionCheck()) {
+            clearJniExceptionIfAny(env, "handleImGuiInputEvent:KeyEvent");
+            return false;
+        }
 
-        if (action == AKEY_EVENT_ACTION_DOWN) {
-            if (!KeyEvent_getUnicodeChar) {
-                KeyEvent_getUnicodeChar = env->GetMethodID(keyEventCls, "getUnicodeChar", "(I)I");
-            }
-            if (!KeyEvent_getMetaState) {
-                KeyEvent_getMetaState = env->GetMethodID(keyEventCls, "getMetaState", "()I");
-            }
-            io.AddKeyEvent(ImGui_ImplAndroid_KeyCodeToImGuiKey(keyCode), true);
+        int32_t unicodeChar = 0;
+        if (action == AKEY_EVENT_ACTION_DOWN &&
+            KeyEvent_getUnicodeChar != nullptr &&
+            KeyEvent_getMetaState != nullptr) {
             int32_t metaState = env->CallIntMethod(inputEvent, KeyEvent_getMetaState);
-            int32_t unicodeChar = env->CallIntMethod(inputEvent, KeyEvent_getUnicodeChar, metaState);
+            unicodeChar = env->CallIntMethod(inputEvent, KeyEvent_getUnicodeChar, metaState);
+            if (env->ExceptionCheck()) {
+                clearJniExceptionIfAny(env, "handleImGuiInputEvent:KeyUnicode");
+                unicodeChar = 0;
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(g_imguiMutex);
+        ImGuiIO &io = ImGui::GetIO();
+        if (action == AKEY_EVENT_ACTION_DOWN) {
+            io.AddKeyEvent(ImGui_ImplAndroid_KeyCodeToImGuiKey(keyCode), true);
             if (unicodeChar > 0) {
                 io.AddInputCharacter(static_cast<unsigned int>(unicodeChar));
             }
         } else if (action == AKEY_EVENT_ACTION_UP) {
             io.AddKeyEvent(ImGui_ImplAndroid_KeyCodeToImGuiKey(keyCode), false);
         }
-        captured = io.WantCaptureKeyboard;
+        return io.WantCaptureKeyboard;
     }
 
-    if (motionEventCls != nullptr) env->DeleteLocalRef(motionEventCls);
-    if (keyEventCls != nullptr) env->DeleteLocalRef(keyEventCls);
-    return captured;
+    return false;
 }
 
 inline jboolean (*old_nativeInjectEvent)(JNIEnv *env, jobject thiz, jobject inputEvent) = nullptr;

@@ -1,6 +1,7 @@
 -keep class com.riralab.tmpl.imgui.XposedEntry { *; }
 -keep class * implements com.riralab.tmpl.imgui.hook.api.Hooker { *; }
 -keep class * implements com.riralab.tmpl.imgui.hook.api.FeatureHook { *; }
+-keepnames class com.riralab.tmpl.imgui.hook.feature.subwaysurf.SubwaySurfHooker
 -keep class com.riralab.tmpl.imgui.data.prefs.ConfigBridgeProvider { *; }
 -keep class com.riralab.tmpl.imgui.hook.runtime.NativeImGuiLoader { *; }
 

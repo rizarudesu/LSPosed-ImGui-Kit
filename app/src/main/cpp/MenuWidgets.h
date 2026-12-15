@@ -1,6 +1,12 @@
+/*
+ * Copyright (c) 2026 Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+ * SPDX-License-Identifier: MIT
+ */
+
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <unordered_map>
 #include <imgui.h>
@@ -131,6 +137,15 @@ inline bool ToggleSwitch(const char *label, const char *subtitle, bool *v, ImU32
     return pressed;
 }
 
+inline bool ToggleSwitch(const char *label, const char *subtitle, std::atomic<bool> *v, ImU32 accentCol, float s) {
+    bool val = v->load(std::memory_order_relaxed);
+    bool pressed = ToggleSwitch(label, subtitle, &val, accentCol, s);
+    if (pressed) {
+        v->store(val, std::memory_order_relaxed);
+    }
+    return pressed;
+}
+
 inline bool StepperSliderFloat(
     const char *label,
     float *v,
@@ -185,6 +200,24 @@ inline bool StepperSliderFloat(
     return changed;
 }
 
+inline bool StepperSliderFloat(
+    const char *label,
+    std::atomic<float> *v,
+    float vMin,
+    float vMax,
+    float step,
+    const char *fmt,
+    ImU32 accentCol,
+    float s
+) {
+    float val = v->load(std::memory_order_relaxed);
+    bool changed = StepperSliderFloat(label, &val, vMin, vMax, step, fmt, accentCol, s);
+    if (changed) {
+        v->store(val, std::memory_order_relaxed);
+    }
+    return changed;
+}
+
 inline bool StepperSliderInt(
     const char *label,
     int *v,
@@ -236,6 +269,24 @@ inline bool StepperSliderInt(
     }
 
     ImGui::PopID();
+    return changed;
+}
+
+inline bool StepperSliderInt(
+    const char *label,
+    std::atomic<int> *v,
+    int vMin,
+    int vMax,
+    int step,
+    const char *fmt,
+    ImU32 accentCol,
+    float s
+) {
+    int val = v->load(std::memory_order_relaxed);
+    bool changed = StepperSliderInt(label, &val, vMin, vMax, step, fmt, accentCol, s);
+    if (changed) {
+        v->store(val, std::memory_order_relaxed);
+    }
     return changed;
 }
 
