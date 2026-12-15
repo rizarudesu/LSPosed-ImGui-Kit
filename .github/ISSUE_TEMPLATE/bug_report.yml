@@ -1,0 +1,32 @@
+name: Bug Report
+description: Report a crash, hook failure, or UI issue in LSPosed-ImGui-Kit
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the crash, missing overlay, or broken hook behavior.
+    validations:
+      required: true
+  - type: input
+    id: game-version
+    attributes:
+      label: Target app version (com.kiloo.subwaysurf)
+      placeholder: "e.g. 3.x.x (arm64-v8a)"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Android & LSPosed environment
+      placeholder: "e.g. Android 14, LSPosed Zygisk v1.9.x, arm64-v8a"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Paste LSPosed logs or logcat entries tagged with LSPosedImGuiKit.
+      render: text

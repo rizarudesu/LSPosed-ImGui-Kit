@@ -136,20 +136,35 @@ inline void DrawHeader(float s) {
 inline void DrawTabPlayer(float s) {
     if (MenuWidgets::BeginCard("##card_survivability", s)) {
         MenuWidgets::DrawSectionHeader("SURVIVABILITY", MenuTheme::ColCoral(), s);
-        MenuWidgets::ToggleSwitch(
-            "God Mode",
-            "Kebal kereta, penghalang & tanpa stumble",
-            &GameValues::feature_god_mode,
-            MenuTheme::ColCoral(),
-            s
-        );
+        if (MenuWidgets::ToggleSwitch(
+                "God Mode",
+                "Kebal kereta, penghalang & tanpa stumble",
+                &GameValues::feature_god_mode,
+                MenuTheme::ColCoral(),
+                s)) {
+            if (GameValues::feature_god_mode && GameValues::feature_ghost_mode) {
+                GameValues::feature_ghost_mode = false;
+                GameValues::ghost_mode_dirty.store(true);
+                GameValues::ghost_restore_pending.store(true);
+                GameValues::ShowToast("God Mode ON - Ghost Mode dinonaktifkan");
+            }
+        }
         if (MenuWidgets::ToggleSwitch(
                 "Ghost Mode (No Clip)",
-                "Tembus rintangan tanpa tertahan collider",
+                "Tembus palang & kereta, item tetap terambil",
                 &GameValues::feature_ghost_mode,
                 MenuTheme::ColCyan(),
                 s)) {
             GameValues::ghost_mode_dirty.store(true);
+            if (GameValues::feature_ghost_mode) {
+                GameValues::ghost_restore_pending.store(false);
+                if (GameValues::feature_god_mode) {
+                    GameValues::feature_god_mode = false;
+                    GameValues::ShowToast("Ghost Mode ON - God Mode dinonaktifkan");
+                }
+            } else {
+                GameValues::ghost_restore_pending.store(true);
+            }
         }
         MenuWidgets::ToggleSwitch(
             "Fast Lane Switch",

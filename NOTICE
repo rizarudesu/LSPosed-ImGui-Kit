@@ -1,0 +1,33 @@
+LSPosed-ImGui-Kit
+Copyright (c) 2026 Rizaru-Riralabs
+Repository: https://github.com/rizarudesu/LSPosed-ImGui-Kit
+Maintainer: rizarudesu (rizal.rizarudesu@gmail.com)
+
+Attribution and Rebranding Notice
+---------------------------------
+Under the MIT License (see LICENSE), you are free to use, modify, fork,
+rename, rebrand (including changing application names, package IDs, and UI
+branding), or redistribute the full repository for personal or commercial use.
+
+When redistributing source code, forks, rebranded projects, or compiled releases
+based on this repository, you must retain the copyright notice and permission
+notice from LICENSE and credit the original author:
+
+  "Based on LSPosed-ImGui-Kit by Rizaru-Riralabs (https://github.com/rizarudesu/LSPosed-ImGui-Kit)"
+
+Third-Party Notices
+-------------------
+This repository includes the following third-party C++ libraries in
+app/src/main/cpp/libraries/:
+
+1. Dear ImGui
+   License: MIT License (Copyright (c) 2014-2026 Omar Cornut)
+   Location: app/src/main/cpp/libraries/ImGui/LICENSE.txt
+
+2. Dobby
+   License: Apache License, Version 2.0
+   Location: app/src/main/cpp/libraries/Dobby/LICENSE
+
+3. KittyMemory
+   License: MIT License (Copyright (c) 2019 MJ)
+   Location: app/src/main/cpp/libraries/KittyMemory/LICENSE

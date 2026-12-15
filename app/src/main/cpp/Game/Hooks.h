@@ -51,6 +51,88 @@ inline void hook_Time_set_timeScale(float value, const void *method) {
 // ============================================================================
 // 2. Player & Movement (CharacterMotor, CharacterMotorAbilities, Stumble)
 // ============================================================================
+inline bool IsCharacterOverlappingObstacle(void *motor) {
+    if (motor == nullptr ||
+        !CharacterMotor_get_WorldBodyCenterPosition.isValid() ||
+        !Physics_RaycastMask.isValid()) {
+        return false;
+    }
+
+    Vec3 center = CharacterMotor_get_WorldBodyCenterPosition(motor, nullptr);
+    constexpr int32_t kAllLayers = -1;
+    // QueryTriggerInteraction.Ignore = 1 agar trigger koin/zona tidak dianggap tembok.
+    constexpr int32_t kIgnoreTriggers = 1;
+    const float probeY = center.y + 0.25f;
+
+    if (Physics_RaycastMask(Vec3{center.x, probeY, center.z + 1.6f}, Vec3{0.0f, 0.0f, -1.0f}, 3.2f, kAllLayers, kIgnoreTriggers, nullptr)) {
+        return true;
+    }
+    if (Physics_RaycastMask(Vec3{center.x, probeY, center.z - 1.6f}, Vec3{0.0f, 0.0f, 1.0f}, 3.2f, kAllLayers, kIgnoreTriggers, nullptr)) {
+        return true;
+    }
+    if (Physics_RaycastMask(Vec3{center.x - 0.9f, probeY, center.z}, Vec3{1.0f, 0.0f, 0.0f}, 1.8f, kAllLayers, kIgnoreTriggers, nullptr)) {
+        return true;
+    }
+    if (Physics_RaycastMask(Vec3{center.x + 0.9f, probeY, center.z}, Vec3{-1.0f, 0.0f, 0.0f}, 1.8f, kAllLayers, kIgnoreTriggers, nullptr)) {
+        return true;
+    }
+    if (Physics_RaycastMask(Vec3{center.x, center.y + 2.4f, center.z}, Vec3{0.0f, -1.0f, 0.0f}, 2.4f, kAllLayers, kIgnoreTriggers, nullptr)) {
+        return true;
+    }
+    return false;
+}
+
+inline void RestoreCharacterCollision(void *motor) {
+    if (motor == nullptr) {
+        return;
+    }
+
+    if (CharacterMotor_get_WorldPlacerPosition.isValid() && CharacterMotor_MoveToNearestLane.isValid()) {
+        Vec3 pos = CharacterMotor_get_WorldPlacerPosition(motor, nullptr);
+        if (pos.x < -25.0f || pos.x > 25.0f) {
+            CharacterMotor_MoveToNearestLane(motor, nullptr);
+        }
+    }
+
+    void *collision = GetField<void *>(motor, 0xB8);
+    if (collision != nullptr && CharacterCollision_ClearImpactFrame.isValid()) {
+        CharacterCollision_ClearImpactFrame(collision, nullptr);
+    }
+
+    const bool shouldEnable = GameValues::game_collider_enable.load();
+    void *controller = GetField<void *>(motor, 0xC0);
+    if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
+        CharacterController_set_detectCollisions(controller, shouldEnable, nullptr);
+    }
+
+    const bool isFlying = CharacterMotor_get_IsFlying.isValid() && CharacterMotor_get_IsFlying(motor, nullptr);
+    if (!isFlying && CharacterMotor_set_ColliderEnable.isValid()) {
+        CharacterMotor_set_ColliderEnable(motor, shouldEnable, nullptr);
+    }
+}
+
+inline void (*old_CharacterMotor_StartMotor)(void *instance, float elapsedRunTime, const void *method) = nullptr;
+inline void hook_CharacterMotor_StartMotor(void *instance, float elapsedRunTime, const void *method) {
+    GameValues::game_collider_enable.store(true);
+    GameValues::god_unstick_frames = 0;
+    GameValues::ghost_restore_wait_frames = 0;
+    if (!GameValues::feature_ghost_mode) {
+        GameValues::ghost_restore_pending.store(false);
+    }
+    old_CharacterMotor_StartMotor(instance, elapsedRunTime, method);
+}
+
+inline void (*old_CharacterMotor_ResetMotor)(void *instance, bool soft, const void *method) = nullptr;
+inline void hook_CharacterMotor_ResetMotor(void *instance, bool soft, const void *method) {
+    GameValues::game_collider_enable.store(true);
+    GameValues::god_unstick_frames = 0;
+    GameValues::ghost_restore_wait_frames = 0;
+    if (!GameValues::feature_ghost_mode) {
+        GameValues::ghost_restore_pending.store(false);
+    }
+    old_CharacterMotor_ResetMotor(instance, soft, method);
+}
+
 inline void (*old_CharacterMotor_UpdateMovement)(void *instance, const void *method) = nullptr;
 inline void hook_CharacterMotor_UpdateMovement(void *instance, const void *method) {
     if (instance != nullptr) {
@@ -58,13 +140,58 @@ inline void hook_CharacterMotor_UpdateMovement(void *instance, const void *metho
         GameValues::motor_ready.store(true);
         GameValues::in_active_run.store(true);
 
-        if (GameValues::ghost_mode_dirty.exchange(false) && CharacterMotor_set_ColliderEnable.isValid()) {
-            CharacterMotor_set_ColliderEnable(instance, !GameValues::feature_ghost_mode, nullptr);
-        } else if (GameValues::feature_ghost_mode && CharacterMotor_set_ColliderEnable.isValid()) {
-            CharacterMotor_set_ColliderEnable(instance, false, nullptr);
+        void *controller = GetField<void *>(instance, 0xC0);
+        if (GameValues::feature_ghost_mode) {
+            GameValues::ghost_mode_dirty.store(false);
+            GameValues::ghost_restore_pending.store(false);
+            GameValues::ghost_restore_wait_frames = 0;
+            GameValues::god_unstick_frames = 0;
+            if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
+                CharacterController_set_detectCollisions(controller, false, nullptr);
+            }
+        } else if (GameValues::god_unstick_frames > 0) {
+            --GameValues::god_unstick_frames;
+            ++GameValues::ghost_restore_wait_frames;
+            const bool keepBypass =
+                (GameValues::god_unstick_frames > 0 || IsCharacterOverlappingObstacle(instance)) &&
+                GameValues::ghost_restore_wait_frames < 90;
+            if (keepBypass) {
+                if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
+                    CharacterController_set_detectCollisions(controller, false, nullptr);
+                }
+            } else {
+                GameValues::god_unstick_frames = 0;
+                GameValues::ghost_restore_wait_frames = 0;
+                RestoreCharacterCollision(instance);
+            }
+        } else if (GameValues::ghost_restore_pending.load() || GameValues::ghost_mode_dirty.exchange(false)) {
+            GameValues::ghost_restore_pending.store(true);
+            ++GameValues::ghost_restore_wait_frames;
+            if (IsCharacterOverlappingObstacle(instance) && GameValues::ghost_restore_wait_frames < 120) {
+                if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
+                    CharacterController_set_detectCollisions(controller, false, nullptr);
+                }
+            } else {
+                GameValues::ghost_restore_pending.store(false);
+                GameValues::ghost_restore_wait_frames = 0;
+                RestoreCharacterCollision(instance);
+            }
         }
     }
     old_CharacterMotor_UpdateMovement(instance, method);
+}
+
+inline bool (*old_CharacterMotor_CanChangeLane)(void *instance, int32_t direction, const void *method) = nullptr;
+inline bool hook_CharacterMotor_CanChangeLane(void *instance, int32_t direction, const void *method) {
+    if (GameValues::feature_ghost_mode && instance != nullptr) {
+        // CharacterMotor._laneStateInfo (0x108) + LaneStateInfo.TargetLane (0x14) = 0x11C
+        int32_t targetLane = GetField<int32_t>(instance, 0x11C);
+        int32_t nextLane = targetLane + direction;
+        if (nextLane < 0 || nextLane > 2) {
+            return false;
+        }
+    }
+    return old_CharacterMotor_CanChangeLane(instance, direction, method);
 }
 
 inline bool (*old_CharacterMotor_get_CanJump)(void *instance, const void *method) = nullptr;
@@ -163,7 +290,7 @@ inline bool hook_Abilities_get_NoCornerCollision(void *instance, const void *met
 
 inline void (*old_StumbleBehaviour_Kill)(void *instance, void *deathCause, const void *method) = nullptr;
 inline void hook_StumbleBehaviour_Kill(void *instance, void *deathCause, const void *method) {
-    if (GameValues::feature_god_mode) {
+    if (GameValues::feature_god_mode || GameValues::feature_ghost_mode) {
         return;
     }
     old_StumbleBehaviour_Kill(instance, deathCause, method);
@@ -171,7 +298,7 @@ inline void hook_StumbleBehaviour_Kill(void *instance, void *deathCause, const v
 
 inline void (*old_StumbleBehaviour_Stumble)(void *instance, void *deathCause, const void *method) = nullptr;
 inline void hook_StumbleBehaviour_Stumble(void *instance, void *deathCause, const void *method) {
-    if (GameValues::feature_god_mode) {
+    if (GameValues::feature_god_mode || GameValues::feature_ghost_mode) {
         return;
     }
     old_StumbleBehaviour_Stumble(instance, deathCause, method);
@@ -179,7 +306,7 @@ inline void hook_StumbleBehaviour_Stumble(void *instance, void *deathCause, cons
 
 inline void (*old_CharacterStumble_KillType)(void *instance, int32_t stumbleType, const void *method) = nullptr;
 inline void hook_CharacterStumble_KillType(void *instance, int32_t stumbleType, const void *method) {
-    if (GameValues::feature_god_mode) {
+    if (GameValues::feature_god_mode || GameValues::feature_ghost_mode) {
         return;
     }
     old_CharacterStumble_KillType(instance, stumbleType, method);
@@ -187,7 +314,7 @@ inline void hook_CharacterStumble_KillType(void *instance, int32_t stumbleType, 
 
 inline void (*old_CharacterStumble_StumbleEntity)(void *instance, int32_t group, int32_t entityType, const void *method) = nullptr;
 inline void hook_CharacterStumble_StumbleEntity(void *instance, int32_t group, int32_t entityType, const void *method) {
-    if (GameValues::feature_god_mode) {
+    if (GameValues::feature_god_mode || GameValues::feature_ghost_mode) {
         return;
     }
     old_CharacterStumble_StumbleEntity(instance, group, entityType, method);
@@ -195,7 +322,7 @@ inline void hook_CharacterStumble_StumbleEntity(void *instance, int32_t group, i
 
 inline void (*old_CharacterStumble_StumbleType)(void *instance, int32_t group, int32_t stumbleType, const void *method) = nullptr;
 inline void hook_CharacterStumble_StumbleType(void *instance, int32_t group, int32_t stumbleType, const void *method) {
-    if (GameValues::feature_god_mode) {
+    if (GameValues::feature_god_mode || GameValues::feature_ghost_mode) {
         return;
     }
     old_CharacterStumble_StumbleType(instance, group, stumbleType, method);
@@ -203,10 +330,61 @@ inline void hook_CharacterStumble_StumbleType(void *instance, int32_t group, int
 
 inline bool (*old_CharacterCollision_get_ColliderEnable)(void *instance, const void *method) = nullptr;
 inline bool hook_CharacterCollision_get_ColliderEnable(void *instance, const void *method) {
-    if (GameValues::feature_ghost_mode) {
-        return false;
+    if (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames > 0) {
+        return GameValues::game_collider_enable.load();
     }
     return old_CharacterCollision_get_ColliderEnable(instance, method);
+}
+
+inline void (*old_CharacterCollision_set_ColliderEnable)(void *instance, bool value, const void *method) = nullptr;
+inline void hook_CharacterCollision_set_ColliderEnable(void *instance, bool value, const void *method) {
+    GameValues::game_collider_enable.store(value);
+    old_CharacterCollision_set_ColliderEnable(instance, value, method);
+    if (instance != nullptr &&
+        (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames > 0)) {
+        void *controller = GetField<void *>(instance, 0x30);
+        if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
+            CharacterController_set_detectCollisions(controller, false, nullptr);
+        }
+    }
+}
+
+inline void (*old_CharacterCollision_OnControllerColliderHit)(void *instance, void *hit, const void *method) = nullptr;
+inline void hook_CharacterCollision_OnControllerColliderHit(void *instance, void *hit, const void *method) {
+    if (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load()) {
+        return;
+    }
+    if (GameValues::feature_god_mode && instance != nullptr && hit != nullptr) {
+        // ControllerColliderHit.m_Normal (0x2C) -> .z (0x34)
+        float normalZ = GetField<float>(hit, 0x34);
+        if (normalZ < -0.8f) {
+            GameValues::god_unstick_frames = 15;
+            GameValues::ghost_restore_wait_frames = 0;
+            if (CharacterCollision_ClearImpactFrame.isValid()) {
+                CharacterCollision_ClearImpactFrame(instance, nullptr);
+            }
+            void *controller = GetField<void *>(instance, 0x30);
+            if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
+                CharacterController_set_detectCollisions(controller, false, nullptr);
+            }
+            return;
+        }
+    }
+    old_CharacterCollision_OnControllerColliderHit(instance, hit, method);
+}
+
+inline bool (*old_PickupDetector_ShouldSkipCheckCollisions)(void *instance, const void *method) = nullptr;
+inline bool hook_PickupDetector_ShouldSkipCheckCollisions(void *instance, const void *method) {
+    if (GameValues::feature_ghost_mode && GameValues::in_active_run.load() && instance != nullptr) {
+        if (Time_get_timeScale.isValid() && Time_get_timeScale(nullptr) <= 0.01f) {
+            return true;
+        }
+        void *motor = GetField<void *>(instance, 0x20);
+        if (motor != nullptr && CharacterMotor_get_IsActive.isValid() && CharacterMotor_get_IsActive(motor, nullptr)) {
+            return false;
+        }
+    }
+    return old_PickupDetector_ShouldSkipCheckCollisions(instance, method);
 }
 
 // ============================================================================
@@ -437,10 +615,10 @@ inline bool hook_CharactersInventoryModel_HasOutfit(void *instance, void *charOu
     return old_CharactersInventoryModel_HasOutfit(instance, charOutfitId, method);
 }
 
-inline bool (*old_ItemSourceManager_IsCharacterOwned)(void *instance, void *charOutfitId, const void *method) = nullptr;
-inline bool hook_ItemSourceManager_IsCharacterOwned(void *instance, void *charOutfitId, const void *method) {
+inline bool (*old_ItemSourceManager_IsOwnedCharacter)(void *instance, void *charOutfitId, const void *method) = nullptr;
+inline bool hook_ItemSourceManager_IsOwnedCharacter(void *instance, void *charOutfitId, const void *method) {
     if (GameValues::feature_unlock_all_characters) return true;
-    return old_ItemSourceManager_IsCharacterOwned(instance, charOutfitId, method);
+    return old_ItemSourceManager_IsOwnedCharacter(instance, charOutfitId, method);
 }
 
 inline bool (*old_AvailableBoard_get_IsOwned)(void *instance, const void *method) = nullptr;
@@ -473,10 +651,10 @@ inline bool hook_BoardsInventoryModel_HasBoardUpgrade(void *instance, void *boar
     return old_BoardsInventoryModel_HasBoardUpgrade(instance, boardUpgradeId, method);
 }
 
-inline bool (*old_ItemSourceManager_IsBoardOwned)(void *instance, void *boardUpgradeId, const void *method) = nullptr;
-inline bool hook_ItemSourceManager_IsBoardOwned(void *instance, void *boardUpgradeId, const void *method) {
+inline bool (*old_ItemSourceManager_IsOwnedBoard)(void *instance, void *boardUpgradeId, const void *method) = nullptr;
+inline bool hook_ItemSourceManager_IsOwnedBoard(void *instance, void *boardUpgradeId, const void *method) {
     if (GameValues::feature_unlock_all_boards) return true;
-    return old_ItemSourceManager_IsBoardOwned(instance, boardUpgradeId, method);
+    return old_ItemSourceManager_IsOwnedBoard(instance, boardUpgradeId, method);
 }
 
 inline bool (*old_AdPlacementsManager_ShouldShowInterstitial)(void *instance, void *placementId, const void *method) = nullptr;
@@ -524,74 +702,80 @@ inline void hook_AdsButtonWidget_SetState(void *instance, int32_t state, const v
 inline void Hooks() {
 #if defined(__aarch64__)
     // Unity Main Thread & Time
-    HOOK("0x240DDE4", hook_UnityTimeManager_Update, old_UnityTimeManager_Update);
-    HOOK("0x450C624", hook_Time_set_timeScale, old_Time_set_timeScale);
+    HOOK("0x240E34C", hook_UnityTimeManager_Update, old_UnityTimeManager_Update);
+    HOOK("0x450CC10", hook_Time_set_timeScale, old_Time_set_timeScale);
 
     // Player & Physics
-    HOOK("0x1F49E90", hook_CharacterMotor_UpdateMovement, old_CharacterMotor_UpdateMovement);
-    HOOK("0x1F484C8", hook_CharacterMotor_get_CanJump, old_CharacterMotor_get_CanJump);
-    HOOK("0x1F498B8", hook_CharacterMotor_get_HasMultiJumpsRemaining, old_CharacterMotor_get_HasMultiJumpsRemaining);
-    HOOK("0x1F49908", hook_Abilities_get_JumpLimit, old_Abilities_get_JumpLimit);
-    HOOK("0x1F4851C", hook_Abilities_get_JumpHeight, old_Abilities_get_JumpHeight);
-    HOOK("0x1F487B0", hook_Abilities_get_AirJumpHeight, old_Abilities_get_AirJumpHeight);
-    HOOK("0x1F4CD94", hook_Abilities_get_Gravity, old_Abilities_get_Gravity);
-    HOOK("0x1F4CD84", hook_Abilities_get_SpeedMultiplier, old_Abilities_get_SpeedMultiplier);
-    HOOK("0x1F477AC", hook_CharacterMotor_get_SpeedModifier, old_CharacterMotor_get_SpeedModifier);
-    HOOK("0x1F4926C", hook_Abilities_get_LaneChangeDuration, old_Abilities_get_LaneChangeDuration);
-    HOOK("0x1F4BE64", hook_Abilities_get_NoLowerCollision, old_Abilities_get_NoLowerCollision);
-    HOOK("0x1F4BA70", hook_Abilities_get_NoCornerCollision, old_Abilities_get_NoCornerCollision);
-    HOOK("0x1F44C10", hook_CharacterCollision_get_ColliderEnable, old_CharacterCollision_get_ColliderEnable);
+    HOOK("0x1F47A74", hook_CharacterMotor_StartMotor, old_CharacterMotor_StartMotor);
+    HOOK("0x1F47DB8", hook_CharacterMotor_ResetMotor, old_CharacterMotor_ResetMotor);
+    HOOK("0x1F4A008", hook_CharacterMotor_UpdateMovement, old_CharacterMotor_UpdateMovement);
+    HOOK("0x1F491D8", hook_CharacterMotor_CanChangeLane, old_CharacterMotor_CanChangeLane);
+    HOOK("0x1F48640", hook_CharacterMotor_get_CanJump, old_CharacterMotor_get_CanJump);
+    HOOK("0x1F49A30", hook_CharacterMotor_get_HasMultiJumpsRemaining, old_CharacterMotor_get_HasMultiJumpsRemaining);
+    HOOK("0x1F49A80", hook_Abilities_get_JumpLimit, old_Abilities_get_JumpLimit);
+    HOOK("0x1F48694", hook_Abilities_get_JumpHeight, old_Abilities_get_JumpHeight);
+    HOOK("0x1F48928", hook_Abilities_get_AirJumpHeight, old_Abilities_get_AirJumpHeight);
+    HOOK("0x1F4CF0C", hook_Abilities_get_Gravity, old_Abilities_get_Gravity);
+    HOOK("0x1F4CEFC", hook_Abilities_get_SpeedMultiplier, old_Abilities_get_SpeedMultiplier);
+    HOOK("0x1F47924", hook_CharacterMotor_get_SpeedModifier, old_CharacterMotor_get_SpeedModifier);
+    HOOK("0x1F493E4", hook_Abilities_get_LaneChangeDuration, old_Abilities_get_LaneChangeDuration);
+    HOOK("0x1F4BFDC", hook_Abilities_get_NoLowerCollision, old_Abilities_get_NoLowerCollision);
+    HOOK("0x1F4BBE8", hook_Abilities_get_NoCornerCollision, old_Abilities_get_NoCornerCollision);
+    HOOK("0x1F44D88", hook_CharacterCollision_get_ColliderEnable, old_CharacterCollision_get_ColliderEnable);
+    HOOK("0x1F44DA4", hook_CharacterCollision_set_ColliderEnable, old_CharacterCollision_set_ColliderEnable);
+    HOOK("0x1F44F64", hook_CharacterCollision_OnControllerColliderHit, old_CharacterCollision_OnControllerColliderHit);
+    HOOK("0x25C44CC", hook_PickupDetector_ShouldSkipCheckCollisions, old_PickupDetector_ShouldSkipCheckCollisions);
 
     // God Mode (Stumble & Kill)
-    HOOK("0x1F893DC", hook_StumbleBehaviour_Kill, old_StumbleBehaviour_Kill);
-    HOOK("0x1F891CC", hook_StumbleBehaviour_Stumble, old_StumbleBehaviour_Stumble);
-    HOOK("0x1F87884", hook_CharacterStumble_KillType, old_CharacterStumble_KillType);
-    HOOK("0x1F87264", hook_CharacterStumble_StumbleEntity, old_CharacterStumble_StumbleEntity);
-    HOOK("0x1F87388", hook_CharacterStumble_StumbleType, old_CharacterStumble_StumbleType);
+    HOOK("0x1F89578", hook_StumbleBehaviour_Kill, old_StumbleBehaviour_Kill);
+    HOOK("0x1F89368", hook_StumbleBehaviour_Stumble, old_StumbleBehaviour_Stumble);
+    HOOK("0x1F87A20", hook_CharacterStumble_KillType, old_CharacterStumble_KillType);
+    HOOK("0x1F87400", hook_CharacterStumble_StumbleEntity, old_CharacterStumble_StumbleEntity);
+    HOOK("0x1F87524", hook_CharacterStumble_StumbleType, old_CharacterStumble_StumbleType);
 
     // Powerups
-    HOOK("0x1F757D8", hook_CharacterPower_UpdatePowers, old_CharacterPower_UpdatePowers);
-    HOOK("0x1F350F4", hook_Power_UpdatePower, old_Power_UpdatePower);
-    HOOK("0x1F34544", hook_PowerConfig_GetDuration, old_PowerConfig_GetDuration);
+    HOOK("0x1F75974", hook_CharacterPower_UpdatePowers, old_CharacterPower_UpdatePowers);
+    HOOK("0x1F3526C", hook_Power_UpdatePower, old_Power_UpdatePower);
+    HOOK("0x1F346BC", hook_PowerConfig_GetDuration, old_PowerConfig_GetDuration);
 
     // Economy & Score
-    HOOK("0x3DF96C0", hook_WalletModel_GetCurrency, old_WalletModel_GetCurrency);
-    HOOK("0x3DF9D40", hook_WalletModel_CanAffordObj, old_WalletModel_CanAffordObj);
-    HOOK("0x3DF9D7C", hook_WalletModel_CanAffordType, old_WalletModel_CanAffordType);
-    HOOK("0x3DF9610", hook_WalletModel_RemoveTypeOrigin, old_WalletModel_RemoveTypeOrigin);
-    HOOK("0x3DF9768", hook_WalletModel_RemoveCurrency, old_WalletModel_RemoveCurrency);
-    HOOK("0x3DF990C", hook_WalletModel_RemoveCurrencyOrigin, old_WalletModel_RemoveCurrencyOrigin);
-    HOOK("0x3DF9940", hook_WalletModel_RemoveAmountOrigin, old_WalletModel_RemoveAmountOrigin);
-    HOOK("0x3DF9798", hook_WalletModel_RemoveAmount, old_WalletModel_RemoveAmount);
-    HOOK("0x255A8FC", hook_CoreRunnerManager_GetAvailableKeysForUse, old_CoreRunnerManager_GetAvailableKeysForUse);
-    HOOK("0x255A97C", hook_CoreRunnerManager_ConsumeKeys, old_CoreRunnerManager_ConsumeKeys);
-    HOOK("0x1FBD980", hook_RunSessionData_ConsumeKeysAndGetRemaining, old_RunSessionData_ConsumeKeysAndGetRemaining);
-    HOOK("0x1FBD7E0", hook_RunSessionData_AddCoins, old_RunSessionData_AddCoins);
-    HOOK("0x25A6858", hook_ScoreMultiplierManager_get_BaseMultiplierSum, old_ScoreMultiplierManager_get_BaseMultiplierSum);
-    HOOK("0x1FBBFEC", hook_CoreRunMultiplier_get_TotalValue, old_CoreRunMultiplier_get_TotalValue);
-    HOOK("0x2559FA4", hook_CoreRunnerManager_StartRun, old_CoreRunnerManager_StartRun);
-    HOOK("0x255A7EC", hook_CoreRunnerManager_FinishGame, old_CoreRunnerManager_FinishGame);
+    HOOK("0x3DF9CAC", hook_WalletModel_GetCurrency, old_WalletModel_GetCurrency);
+    HOOK("0x3DFA32C", hook_WalletModel_CanAffordObj, old_WalletModel_CanAffordObj);
+    HOOK("0x3DFA368", hook_WalletModel_CanAffordType, old_WalletModel_CanAffordType);
+    HOOK("0x3DF9BFC", hook_WalletModel_RemoveTypeOrigin, old_WalletModel_RemoveTypeOrigin);
+    HOOK("0x3DF9D54", hook_WalletModel_RemoveCurrency, old_WalletModel_RemoveCurrency);
+    HOOK("0x3DF9EF8", hook_WalletModel_RemoveCurrencyOrigin, old_WalletModel_RemoveCurrencyOrigin);
+    HOOK("0x3DF9F2C", hook_WalletModel_RemoveAmountOrigin, old_WalletModel_RemoveAmountOrigin);
+    HOOK("0x3DF9D84", hook_WalletModel_RemoveAmount, old_WalletModel_RemoveAmount);
+    HOOK("0x255AE64", hook_CoreRunnerManager_GetAvailableKeysForUse, old_CoreRunnerManager_GetAvailableKeysForUse);
+    HOOK("0x255AEE4", hook_CoreRunnerManager_ConsumeKeys, old_CoreRunnerManager_ConsumeKeys);
+    HOOK("0x1FBDB1C", hook_RunSessionData_ConsumeKeysAndGetRemaining, old_RunSessionData_ConsumeKeysAndGetRemaining);
+    HOOK("0x1FBD97C", hook_RunSessionData_AddCoins, old_RunSessionData_AddCoins);
+    HOOK("0x25A6D78", hook_ScoreMultiplierManager_get_BaseMultiplierSum, old_ScoreMultiplierManager_get_BaseMultiplierSum);
+    HOOK("0x1FBC188", hook_CoreRunMultiplier_get_TotalValue, old_CoreRunMultiplier_get_TotalValue);
+    HOOK("0x255A50C", hook_CoreRunnerManager_StartRun, old_CoreRunnerManager_StartRun);
+    HOOK("0x255AD54", hook_CoreRunnerManager_FinishGame, old_CoreRunnerManager_FinishGame);
 
     // Unlocks & Ads
-    HOOK("0x23B28DC", hook_AvailableCharacter_IsSkinOwned, old_AvailableCharacter_IsSkinOwned);
-    HOOK("0x23B2E78", hook_AvailableCharacter_IsOutfitLocked, old_AvailableCharacter_IsOutfitLocked);
-    HOOK("0x23B310C", hook_AvailableCharacter_IsLocked, old_AvailableCharacter_IsLocked);
-    HOOK("0x23B3248", hook_AvailableCharacter_IsOutfitAvailable, old_AvailableCharacter_IsOutfitAvailable);
-    HOOK("0x23B5B80", hook_CharactersManager_IsLocked, old_CharactersManager_IsLocked);
-    HOOK("0x3DF748C", hook_CharactersInventoryModel_HasOutfit, old_CharactersInventoryModel_HasOutfit);
-    HOOK("0x2447A24", hook_ItemSourceManager_IsCharacterOwned, old_ItemSourceManager_IsCharacterOwned);
+    HOOK("0x23B2E44", hook_AvailableCharacter_IsSkinOwned, old_AvailableCharacter_IsSkinOwned);
+    HOOK("0x23B33E0", hook_AvailableCharacter_IsOutfitLocked, old_AvailableCharacter_IsOutfitLocked);
+    HOOK("0x23B3674", hook_AvailableCharacter_IsLocked, old_AvailableCharacter_IsLocked);
+    HOOK("0x23B37B0", hook_AvailableCharacter_IsOutfitAvailable, old_AvailableCharacter_IsOutfitAvailable);
+    HOOK("0x23B60E8", hook_CharactersManager_IsLocked, old_CharactersManager_IsLocked);
+    HOOK("0x3DF7A78", hook_CharactersInventoryModel_HasOutfit, old_CharactersInventoryModel_HasOutfit);
+    HOOK("0x2447F8C", hook_ItemSourceManager_IsOwnedCharacter, old_ItemSourceManager_IsOwnedCharacter);
 
-    HOOK("0x2391F50", hook_AvailableBoard_get_IsOwned, old_AvailableBoard_get_IsOwned);
-    HOOK("0x239232C", hook_AvailableBoard_IsSkinOwned, old_AvailableBoard_IsSkinOwned);
-    HOOK("0x2392318", hook_AvailableBoard_IsUpgradeOwned, old_AvailableBoard_IsUpgradeOwned);
-    HOOK("0x3DF6AEC", hook_BoardsInventoryModel_IsOwned, old_BoardsInventoryModel_IsOwned);
-    HOOK("0x3DF6264", hook_BoardsInventoryModel_HasBoardUpgrade, old_BoardsInventoryModel_HasBoardUpgrade);
-    HOOK("0x2447A7C", hook_ItemSourceManager_IsBoardOwned, old_ItemSourceManager_IsBoardOwned);
+    HOOK("0x23924B8", hook_AvailableBoard_get_IsOwned, old_AvailableBoard_get_IsOwned);
+    HOOK("0x2392894", hook_AvailableBoard_IsSkinOwned, old_AvailableBoard_IsSkinOwned);
+    HOOK("0x2392880", hook_AvailableBoard_IsUpgradeOwned, old_AvailableBoard_IsUpgradeOwned);
+    HOOK("0x3DF70D8", hook_BoardsInventoryModel_IsOwned, old_BoardsInventoryModel_IsOwned);
+    HOOK("0x3DF6850", hook_BoardsInventoryModel_HasBoardUpgrade, old_BoardsInventoryModel_HasBoardUpgrade);
+    HOOK("0x2447FE4", hook_ItemSourceManager_IsOwnedBoard, old_ItemSourceManager_IsOwnedBoard);
 
-    HOOK("0x2380F7C", hook_AdPlacementsManager_ShouldShowInterstitial, old_AdPlacementsManager_ShouldShowInterstitial);
-    HOOK("0x237BEC8", hook_AdPlacementsBannersController_Show, old_AdPlacementsBannersController_Show);
-    HOOK("0x224E6A0", hook_AdsButtonWidget_PlayAd, old_AdsButtonWidget_PlayAd);
-    HOOK("0x224C71C", hook_AdsButtonWidget_SetState, old_AdsButtonWidget_SetState);
+    HOOK("0x23814E4", hook_AdPlacementsManager_ShouldShowInterstitial, old_AdPlacementsManager_ShouldShowInterstitial);
+    HOOK("0x237C3F0", hook_AdPlacementsBannersController_Show, old_AdPlacementsBannersController_Show);
+    HOOK("0x224EBC8", hook_AdsButtonWidget_PlayAd, old_AdsButtonWidget_PlayAd);
+    HOOK("0x224CC44", hook_AdsButtonWidget_SetState, old_AdsButtonWidget_SetState);
 
     LOGI("Subway Surfers IL2CPP hooks installed (arm64-v8a)");
 #else

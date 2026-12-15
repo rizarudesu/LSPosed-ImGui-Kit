@@ -1,6 +1,9 @@
 package com.riralab.tmpl.imgui.ui
 
+import android.content.Context
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -22,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
@@ -35,7 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,6 +72,8 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private var resumeTick by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
@@ -74,7 +82,11 @@ class MainActivity : ComponentActivity() {
                     val state by viewModel.state.collectAsStateWithLifecycle()
                     HomeScreen(
                         state = state,
-                        onRefresh = viewModel::refresh,
+                        refreshKey = resumeTick,
+                        onRefresh = {
+                            viewModel.refresh()
+                            resumeTick += 1
+                        },
                         onClearStatus = viewModel::clearStatus,
                         onToggleActivated = viewModel::setActivated,
                     )
@@ -86,8 +98,16 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         viewModel.refresh()
+        resumeTick += 1
     }
 }
+
+private data class ResolvedInstalledApp(
+    val packageName: String,
+    val appName: String,
+    val icon: ImageBitmap?,
+    val hasLaunchIntent: Boolean,
+)
 
 private data class ResolvedTargetApp(
     val appName: String,
@@ -98,10 +118,17 @@ private data class ResolvedTargetApp(
 @Composable
 private fun HomeScreen(
     state: MainUiState,
+    refreshKey: Int,
     onRefresh: () -> Unit,
     onClearStatus: () -> Unit,
     onToggleActivated: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
+    val launchTarget = rememberResolvedLaunchTarget(
+        candidatePackages = state.launchCandidatePackages,
+        refreshKey = refreshKey,
+    )
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -126,16 +153,91 @@ private fun HomeScreen(
                 state = state,
                 onRefresh = onRefresh,
             )
+            if (state.moduleStatus.isModuleActive && launchTarget != null) {
+                OpenAppsCard(
+                    target = launchTarget,
+                    isDetectedTarget = state.isLaunchTargetDetected,
+                    onOpenApp = { packageName ->
+                        if (!launchTargetApp(context, packageName)) {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.open_apps_launch_failed, packageName),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            onRefresh()
+                        }
+                    },
+                )
+            }
             ActivationCard(
                 activated = state.isActivated,
                 onToggle = onToggleActivated,
             )
             ActiveTargetCard(
                 state = state,
+                refreshKey = refreshKey,
                 onClearStatus = onClearStatus,
             )
             Text(
                 text = stringResource(R.string.home_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OpenAppsCard(
+    target: ResolvedInstalledApp,
+    isDetectedTarget: Boolean,
+    onOpenApp: (String) -> Unit,
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.open_apps_title),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TargetAppIcon(
+                    appName = target.appName,
+                    icon = target.icon,
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
+                ) {
+                    Text(
+                        text = target.appName,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = target.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Button(onClick = { onOpenApp(target.packageName) }) {
+                    Text(stringResource(R.string.open_apps_button))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(
+                    if (isDetectedTarget) R.string.open_apps_detected_hint else R.string.open_apps_default_hint,
+                ),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -261,6 +363,7 @@ private fun LspModuleStatusCard(
 @Composable
 private fun ActiveTargetCard(
     state: MainUiState,
+    refreshKey: Int,
     onClearStatus: () -> Unit,
 ) {
     val activePkg = state.activeTargetPackage
@@ -298,7 +401,7 @@ private fun ActiveTargetCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                val resolved = rememberResolvedTargetApp(activePkg)
+                val resolved = rememberResolvedTargetApp(activePkg, refreshKey)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -326,15 +429,13 @@ private fun ActiveTargetCard(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TargetBadge(
-                        text = if (state.isTargetRegistered) {
-                            stringResource(R.string.badge_hook_dedicated)
-                        } else {
-                            stringResource(R.string.badge_hook_universal)
-                        },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    )
+                    if (state.isTargetRegistered) {
+                        TargetBadge(
+                            text = stringResource(R.string.badge_hook_dedicated),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
                     state.moduleStatus.lastAttachedHooker?.let { hookerName ->
                         TargetBadge(
                             text = hookerName,
@@ -349,24 +450,76 @@ private fun ActiveTargetCard(
 }
 
 @Composable
-private fun rememberResolvedTargetApp(packageName: String): ResolvedTargetApp {
+private fun rememberResolvedLaunchTarget(
+    candidatePackages: List<String>,
+    refreshKey: Int,
+): ResolvedInstalledApp? {
+    val context = LocalContext.current
+    val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val resolved by produceState<ResolvedInstalledApp?>(
+        initialValue = null,
+        candidatePackages,
+        refreshKey,
+    ) {
+        value = if (candidatePackages.isEmpty()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                candidatePackages.firstNotNullOfOrNull { pkg ->
+                    resolveInstalledApp(context, pkg, iconSizePx)?.takeIf { it.hasLaunchIntent }
+                }
+            }
+        }
+    }
+    return resolved
+}
+
+@Composable
+private fun rememberResolvedTargetApp(
+    packageName: String,
+    refreshKey: Int,
+): ResolvedTargetApp {
     val context = LocalContext.current
     val iconSizePx = with(LocalDensity.current) { 40.dp.roundToPx() }
     val resolved by produceState(
         initialValue = ResolvedTargetApp(appName = packageName, icon = null),
         packageName,
+        refreshKey,
     ) {
         value = withContext(Dispatchers.IO) {
-            runCatching {
-                val pm = context.packageManager
-                val info = pm.getApplicationInfo(packageName, 0)
-                val label = pm.getApplicationLabel(info).toString().trim().ifEmpty { packageName }
-                val bitmap = pm.getApplicationIcon(info).toBitmap(iconSizePx, iconSizePx).asImageBitmap()
-                ResolvedTargetApp(appName = label, icon = bitmap)
-            }.getOrDefault(ResolvedTargetApp(appName = packageName, icon = null))
+            resolveInstalledApp(context, packageName, iconSizePx)?.let {
+                ResolvedTargetApp(appName = it.appName, icon = it.icon)
+            } ?: ResolvedTargetApp(appName = packageName, icon = null)
         }
     }
     return resolved
+}
+
+private fun resolveInstalledApp(
+    context: Context,
+    packageName: String,
+    iconSizePx: Int,
+): ResolvedInstalledApp? = runCatching {
+    val pm = context.packageManager
+    val info = pm.getApplicationInfo(packageName, 0)
+    val label = pm.getApplicationLabel(info).toString().trim().ifEmpty { packageName }
+    val bitmap = pm.getApplicationIcon(info).toBitmap(iconSizePx, iconSizePx).asImageBitmap()
+    val hasLaunchIntent = pm.getLaunchIntentForPackage(packageName) != null
+    ResolvedInstalledApp(
+        packageName = packageName,
+        appName = label,
+        icon = bitmap,
+        hasLaunchIntent = hasLaunchIntent,
+    )
+}.getOrNull()
+
+private fun launchTargetApp(context: Context, packageName: String): Boolean {
+    val launchIntent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching {
+        context.startActivity(launchIntent)
+        true
+    }.getOrDefault(false)
 }
 
 @Composable

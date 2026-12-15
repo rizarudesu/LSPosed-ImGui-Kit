@@ -1,26 +1,25 @@
 # LSPosed-ImGui-Kit
 
-LSPosed-ImGui-Kit is an Android LSPosed module (`com.riralab.tmpl.imgui`) for injecting a native Dear ImGui overlay into Unity IL2CPP games without modifying or repacking the target APK. It ships with a Jetpack Compose configuration app, a multi-module hook runtime, a touch-friendly Dear ImGui v1.93.2 overlay (`libxposedmenu.so`), and a working `arm64-v8a` hook suite for Subway Surfers (`com.kiloo.subwaysurf`).
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Author](https://img.shields.io/badge/Author-Rizaru--Riralabs-0ea5e9.svg)](https://github.com/rizarudesu/LSPosed-ImGui-Kit)
+[![Target](https://img.shields.io/badge/Target-com.kiloo.subwaysurf-10b981.svg)](#subway-surfers-features-arm64-v8a)
+[![ABI](https://img.shields.io/badge/ABI-arm64--v8a-f59e0b.svg)](#requirements-build-and-tests)
 
-## How it differs from [fedes1to/XposedImGuiMenu](https://github.com/fedes1to/XposedImGuiMenu)
+`LSPosed-ImGui-Kit` is an Android LSPosed module (`com.riralab.tmpl.imgui`) built by **Rizaru-Riralabs** for injecting a native Dear ImGui overlay into **Subway Surfers** (`com.kiloo.subwaysurf`) without modifying or repacking the target APK. It combines a 9-module Kotlin clean-architecture launcher, a dedicated package hook runtime, a touch-enabled Dear ImGui v1.93.2 overlay (`libxposedmenu.so`), and an `arm64-v8a` IL2CPP hook suite.
 
-This project builds on the runtime injection idea from [fedes1to/XposedImGuiMenu](https://github.com/fedes1to/XposedImGuiMenu), but replaces the single-class template with a modular Kotlin architecture, a working launcher app, safer native loading, and a complete game implementation.
+## Highlights
 
-| Area | Reference (`fedes1to/XposedImGuiMenu`) | LSPosed-ImGui-Kit |
-| :--- | :--- | :--- |
-| Project layout | Single `:app` module with one `Inject.java` class and no tests | 10 Gradle modules (`:core:*`, `:domain`, `:data`, `:hook:*`, `:app`) using `build-logic` convention plugins and JVM/Android unit tests (`JUnit`, `MockK`, `Truth`) |
-| Launcher app | None (`TODO: Implement launcher` in the reference README) | Jetpack Compose Material 3 app (`MainActivity`) showing LSPosed activation state, attached hooker status, an activation switch (`FeatureKey.IMGUI_ACTIVATED`), and the detected target app name and icon |
-| Xposed entry and routing | `IXposedHookZygoteInit` hooking `LoadedApk.createAppFactory` with a hardcoded `app_name` string | `IXposedHookLoadPackage` hooking `Instrumentation.callApplicationOnCreate` with an `AtomicBoolean` guard, main-process filtering, `AppHookCatalog` per-game routing, and a `UniversalHooker` (`"*"`) fallback |
-| Native `.so` loading | Writes raw bytes from `available()` into `/data/user/0/<pkg>/cache` using `Build.SUPPORTED_ABIS[0]` | `NativeImGuiLoader` inspects `Process.is64Bit()` to pick `SUPPORTED_64_BIT_ABIS` or `SUPPORTED_32_BIT_ABIS`, copies to `codeCacheDir` via an atomic `renameTo`, and calls `nativeInit(appContext, gameClassLoader)` |
-| `UnityPlayer` and input hooks | Calls `FindClass` inside `JNI_OnLoad` and looks up a single `nativeInjectEvent` signature | Calls `resolveUnityPlayer(env, gameClassLoader)` using the target game's `ClassLoader`, handles both `nativeInjectEvent` signatures (`(InputEvent)Z` and `(InputEvent, I)Z`), and guards `hack_thread` with `std::atomic<bool>` |
-| Config and status IPC | None | `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE`) paired with `ConfigReader` (`XSharedPreferences` with `ContentProvider` fallback via `ConfigBridgeProvider`) and `HookStatusReporter` |
-| ImGui overlay and thread safety | Default `400x400` window with `ScaleAllSizes(4.0f)`, one sample checkbox, and no way to reopen after closing | Dear ImGui v1.93.2 (`MenuTheme.h`, `MenuWidgets.h`, `Menu.h`) with DP-based responsive scaling, a draggable minimized pill (`SUBWAY MOD [N]`), animated switches, `-`/`+` stepper sliders, toast alerts, and `std::atomic` queues flushed on the Unity main thread (`UnityTimeManager::Update`) |
-| Native dependencies | Uses `.gitmodules` (requires `git clone --recursive`) plus prebuilt curl binaries | Vendors ImGui, Dobby, and KittyMemory as plain source trees, so a standard `git clone` builds right away |
-| Game hooks | Empty placeholder `Hooks.h` and `GameValues.h` | Complete 5-tab Subway Surfers (`arm64-v8a`) hook implementation in `Game/` |
+- **Single-target hook routing:** `XposedEntry` hooks `Instrumentation.callApplicationOnCreate` with an `AtomicBoolean` guard, filters to the main process, and routes `com.kiloo.subwaysurf` directly to `SubwaySurfHooker` via `AppHookCatalog`. Other packages are ignored.
+- **Jetpack Compose launcher:** `MainActivity` displays LSPosed activation state, verified hooker status, an activation switch (`FeatureKey.IMGUI_ACTIVATED`), and the detected target app name, icon, and launch shortcut.
+- **Safer native `.so` loading:** `NativeImGuiLoader` checks `Process.is64Bit()` to pick `SUPPORTED_64_BIT_ABIS` or `SUPPORTED_32_BIT_ABIS`, stages `libxposedmenu.so` into `codeCacheDir` with an atomic `renameTo`, and invokes `nativeInit(appContext, gameClassLoader)`.
+- **Target `ClassLoader` resolution & input hooking:** `resolveUnityPlayer(env, gameClassLoader)` resolves `UnityPlayer` from the game's `ClassLoader`, hooks both `nativeInjectEvent` signatures (`(InputEvent)Z` and `(InputEvent, I)Z`), and guards `hack_thread` with `std::atomic<bool>`.
+- **IPC config & hook status bridge:** `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE`) pairs with `ConfigReader` (`XSharedPreferences` with `ContentProvider` fallback via `ConfigBridgeProvider`) and `HookStatusReporter`.
+- **Responsive ImGui overlay & thread safety:** Dear ImGui v1.93.2 (`MenuTheme.h`, `MenuWidgets.h`, `Menu.h`) provides DP-based scaling, a draggable minimized pill (`SUBWAY MOD [N]`), animated switches, `-`/`+` stepper sliders, toast alerts, and `std::atomic` action queues drained on the Unity main thread (`UnityTimeManager::Update`).
+- **Self-contained native dependencies:** Dear ImGui, Dobby, and KittyMemory are vendored as source trees, so a standard `git clone` builds with no submodule setup.
 
 ## Subway Surfers features (`arm64-v8a`)
 
-You toggle and adjust all features inside the game through the 5-tab overlay (`app/src/main/cpp/Menu.h`, `Game/GameValues.h`, `Game/Hooks.h`, `Game/Pointers.h`).
+All features are toggled and tuned in-game from the 5-tab overlay (`app/src/main/cpp/Menu.h`, `Game/GameValues.h`, `Game/Hooks.h`, `Game/Pointers.h`).
 
 ### Player tab
 - `God Mode` blocks death and stumble calls in `StumbleBehaviour`, `CharacterStumble`, `NoLowerCollision`, and `NoCornerCollision`.
@@ -55,8 +54,7 @@ You toggle and adjust all features inside the game through the 5-tab overlay (`a
 
 ```text
 app ---> hook/feature/subwaysurf ---> hook/runtime & hook/api ---> domain ---> core/common
- |  \--> hook/feature/universal --/          |
- \-----> data -------------------------------┴-------------------> core/config
+ \-----> data -----------------------------------------------------┴---------> core/config
 ```
 
 Dependencies point strictly inward toward `domain` and `core`. The `domain` and `core` modules stay pure JVM Kotlin with no Android or Xposed imports so unit tests run directly on the host.
@@ -68,7 +66,7 @@ Dependencies point strictly inward toward `domain` and `core`. The `domain` and 
 - `data`: `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE` with `MODE_PRIVATE` fallback), `LocalModuleStatusRepository`, and `ConfigBridgeProvider`.
 - `hook/api`: `Hooker`, `CompositeHooker`, `FeatureHook`, `HookCatalog`, and `HookContext`.
 - `hook/runtime`: `HookDispatcher`, `ConfigReader`, `HookStatusReporter`, `NativeImGuiLoader`, `XposedLogger`, and `XposedCompat`.
-- `hook/feature/subwaysurf` and `hook/feature/universal`: package-specific hooker for `com.kiloo.subwaysurf` and wildcard fallback hooker (`*`) for other Unity games.
+- `hook/feature/subwaysurf`: dedicated package hooker (`SubwaySurfHooker`) for `com.kiloo.subwaysurf`.
 - `app`: LSPosed entry (`XposedEntry`), Jetpack Compose UI (`MainActivity`, `MainViewModel`), DI wiring (`AppContainer`, `AppHookCatalog`), and C++ native overlay (`app/src/main/cpp/`).
 - `build-logic`: Gradle convention plugins (`mymodule.android.application`, `mymodule.android.library`, `mymodule.android.compose`, `mymodule.jvm.library`).
 
@@ -94,13 +92,13 @@ Replace `gradle` with `./gradlew` if you generate a local Gradle wrapper.
 ## LSPosed setup
 
 1. Install `app/build/outputs/apk/debug/app-debug.apk` on an `arm64-v8a` Android device (or an Android 11+ `x86_64` emulator with `arm64-v8a` translation) running LSPosed.
-2. Open LSPosed Manager, enable this module, and select the target game package (`com.kiloo.subwaysurf`) in Scope. Select the target app itself rather than `System Framework`. If the game does not appear in Scope, open the overflow menu -> `Hide` in LSPosed Manager and uncheck `Games`.
+2. Open LSPosed Manager, enable this module, and select `com.kiloo.subwaysurf` in Scope. Select the target game itself rather than `System Framework`. If the game does not appear in Scope, open the overflow menu -> `Hide` in LSPosed Manager and uncheck `Games`.
 3. Open the module app and turn on `Activated (ImGui Menu)`.
-4. Launch the game. The overlay opens on top of the game and can be collapsed into a draggable pill.
+4. Launch Subway Surfers. The overlay opens on top of the game and can be collapsed into a draggable pill.
 
 ## Developer guide (beginner to advanced)
 
-If you are porting this template to another game or adding features, you do not need to touch all 10 Gradle modules. Most changes live inside `app/src/main/cpp/Game/` and `app/src/main/cpp/Menu.h`.
+If you are adding features or updating offsets for `com.kiloo.subwaysurf`, most changes live inside `app/src/main/cpp/Game/` and `app/src/main/cpp/Menu.h`.
 
 ### How execution flows at runtime
 
@@ -108,16 +106,15 @@ If you are porting this template to another game or adding features, you do not 
 flowchart LR
     A["XposedEntry (Instrumentation.callApplicationOnCreate)"] --> B["HookDispatcher + AppHookCatalog"]
     B -->|"com.kiloo.subwaysurf"| C["SubwaySurfHooker"]
-    B -->|"Any other app (*)"| D["UniversalHooker"]
+    B -->|"Other packages"| X["Ignored (No-op)"]
     C --> E["NativeImGuiLoader.installIfActivated()"]
-    D --> E
     E -->|"JNI nativeInit"| F["hack_thread (main.cpp)"]
     F --> G["Pointers() + InitPatches() + Hooks()"]
     G --> H["hook_eglSwapBuffers -> DrawMenu() + Patches()"]
 ```
 
 1. `XposedEntry` hooks `Instrumentation.callApplicationOnCreate` inside the target app and dispatches a `HookContext` through `HookDispatcher`.
-2. `AppHookCatalog` looks up a dedicated `Hooker` by package name (`SubwaySurfHooker`) or falls back to `UniversalHooker` (`"*"`).
+2. `AppHookCatalog` matches `com.kiloo.subwaysurf` to `SubwaySurfHooker`. Any other package returns `null` and is ignored.
 3. If `Activated (ImGui Menu)` is enabled in the launcher app, `NativeImGuiLoader` copies `libxposedmenu.so` into the game's `codeCacheDir`, calls `System.load`, and invokes `nativeInit(appContext, gameClassLoader)`.
 4. `hack_thread` waits for `libil2cpp.so` and `libunity.so`, hooks `nativeInjectEvent` for touch input, runs `Pointers()`, `InitPatches()`, and `Hooks()` once, and hooks `eglSwapBuffers` to render `DrawMenu()` and apply `Patches()` every frame.
 
@@ -131,10 +128,10 @@ flowchart LR
 | `app/src/main/cpp/Game/Patches.h` | Apply static byte patches (`PATCH`) or toggleable byte patches (`PATCH_SWITCH`) | Implementing logic in C++ hooks |
 | `app/src/main/cpp/Menu.h` | Add tabs (`kTabLabels`), cards, switches, sliders, or action buttons | Only updating offsets in `Game/` |
 | `app/src/main/cpp/MenuTheme.h` and `MenuWidgets.h` | Change theme colors, DP scaling (`GetUiScale`), or reusable ImGui widgets | Adding standard game toggles |
-| `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt` | Register a new target package constant in `TargetPackage.ALL` | Testing with `UniversalHooker` (`"*"`) |
-| `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt` | Route a specific package to its own `Hooker` implementation | Relying on `UniversalHooker` fallback |
-| `app/src/main/res/values/arrays.xml` and `strings.xml` | Change recommended `xposed_scope` packages or module app text | Keeping the current target scope |
-| `app/src/main/cpp/main.cpp` and `app/src/main/cpp/include/` | Modify OpenGL/input hooking or rename `NativeImGuiLoader` | Doing normal mod or game-port work |
+| `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt` | Swap the single target package ID (`TargetPackage.SUBWAY_SURF` / `ALL`) | Adding features for `com.kiloo.subwaysurf` |
+| `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt` | Register a replacement `Hooker` implementation for a new single target | Adding features for `com.kiloo.subwaysurf` |
+| `app/src/main/res/values/arrays.xml` and `strings.xml` | Change the `xposed_scope` entry or launcher UI text | Keeping `com.kiloo.subwaysurf` |
+| `app/src/main/cpp/main.cpp` and `app/src/main/cpp/include/` | Modify OpenGL/input hooking or rename `NativeImGuiLoader` | Doing normal mod or offset updates |
 | `hook/api`, `hook/runtime`, `data`, `core/*` | Add launcher-controlled `FeatureKey` switches or custom Java/Kotlin Xposed hooks | Building C++ overlay mods only |
 
 ### Level 1 (beginner): add a new in-game function
@@ -241,7 +238,7 @@ if (MenuWidgets::BeginCard("##card_my_mod", s)) {
 MenuWidgets::EndCard();
 ```
 
-To add a brand-new tab, update `kTabLabels` and the `switch (GameValues::active_tab)` block inside `DrawMenu()` in `app/src/main/cpp/Menu.h`, and pass the new tab count to `MenuWidgets::DrawPillTabs(...)`.
+To add a new tab, update `kTabLabels` and the `switch (GameValues::active_tab)` block inside `DrawMenu()` in `app/src/main/cpp/Menu.h`, and pass the updated tab count to `MenuWidgets::DrawPillTabs(...)`.
 
 #### 4. Build and test
 
@@ -249,21 +246,15 @@ To add a brand-new tab, update `kTabLabels` and the `switch (GameValues::active_
 gradle :app:assembleDebug
 ```
 
-### Level 2 (intermediate): port the template to another Unity game
+### Level 2 (intermediate): retarget to a different Unity game
 
-You have two ways to target a different Unity IL2CPP game:
+This repository is structured around a single dedicated target (`com.kiloo.subwaysurf`). To repurpose it for another Unity IL2CPP game:
 
-#### Option A: quick prototype with `UniversalHooker` (no Kotlin edits)
-
-`UniversalHooker` registers `targetPackage = "*"` in `AppHookCatalog`, so it injects `libxposedmenu.so` into any app you check inside LSPosed Manager's Scope. Replace the offsets and UI in `app/src/main/cpp/Game/` and `app/src/main/cpp/Menu.h`, build the APK, and launch the target game.
-
-#### Option B: dedicated package module (recommended for clean projects)
-
-1. **Declare the target package:** add your game's package ID to `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt` and include it in `TargetPackage.ALL` so `MainViewModel` marks it as a dedicated hook in the launcher UI.
-2. **Update static LSPosed scope and strings:** replace `com.kiloo.subwaysurf` in `app/src/main/res/values/arrays.xml` (`xposed_scope`) and update labels in `app/src/main/res/values/strings.xml`.
-3. **Create a feature module:** copy `hook/feature/subwaysurf/` to `hook/feature/<target>/`, implement `Hooker` or `CompositeHooker` (calling `NativeImGuiLoader.installIfActivated(context)`), include `:hook:feature:<target>` in `settings.gradle.kts`, and add `implementation(projects.hook.feature.<target>)` in `app/build.gradle.kts`.
-4. **Register the hooker:** add an instance of your new hooker to `hookers` inside `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt`.
-5. **Replace native hooks and menu:** swap out `app/src/main/cpp/Game/*` (`GameValues.h`, `Pointers.h`, `Patches.h`, `Hooks.h`) and `app/src/main/cpp/Menu.h` for the new game.
+1. **Replace the target package:** update `TargetPackage` in `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt` so `TargetPackage.ALL` contains your target game's package ID.
+2. **Update LSPosed scope and app text:** replace `com.kiloo.subwaysurf` in `app/src/main/res/values/arrays.xml` (`xposed_scope`) and update labels in `app/src/main/res/values/strings.xml`.
+3. **Update or replace the feature hook module:** rename or replace `hook/feature/subwaysurf/` (`settings.gradle.kts`, `app/build.gradle.kts`, and the `CompositeHooker` implementation that calls `NativeImGuiLoader.installIfActivated(context)`), then register it in `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt`.
+4. **Update unit tests:** update `AppHookCatalogTest.kt` and `MainViewModelTest.kt` to match the new `TargetPackage` and hooker class.
+5. **Replace native hooks and menu:** swap out `app/src/main/cpp/Game/*` (`GameValues.h`, `Pointers.h`, `Patches.h`, `Hooks.h`) and `app/src/main/cpp/Menu.h` for the new game's offsets and UI.
 
 ### Level 3 (advanced): thread safety, Kotlin `FeatureHook`s, and rebranding
 
@@ -298,3 +289,18 @@ If you want a feature switch in the Android Jetpack Compose app (`MainActivity`)
 - `HOOKD_NORIG("0x...", fn)` hooks without saving an original function pointer.
 - `PATCH("0x...", "HEX")`, `PATCH_SWITCH("0x...", "HEX", flag)`, and `RESTORE("0x...")` manage KittyMemory patches relative to `libil2cpp.so`.
 - `GetField<T>(instance, 0xOFFSET)` reads or writes a raw field pointer on an IL2CPP object instance.
+
+## Third-party libraries
+
+- **Dear ImGui** (MIT License): UI rendering in `app/src/main/cpp/libraries/ImGui/`.
+- **Dobby** (Apache License 2.0): inline native hooking in `app/src/main/cpp/libraries/Dobby/`.
+- **KittyMemory** (MIT License): ELF mapping and runtime memory patching in `app/src/main/cpp/libraries/KittyMemory/`.
+- **LSPosed / XposedBridge API** (`compileOnly`): Java/Kotlin hooking contract.
+
+## License and attribution
+
+This repository is created and maintained by **Rizaru-Riralabs** (`rizarudesu`) and distributed under the [MIT License](LICENSE).
+
+You are free to use, fork, rename, rebrand (including changing app names, package IDs, and UI branding), or redistribute the full repository for personal or commercial projects, provided that you keep [LICENSE](LICENSE), [NOTICE](NOTICE), and clear credit to **Rizaru-Riralabs** (`https://github.com/rizarudesu/LSPosed-ImGui-Kit`).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [SECURITY.md](SECURITY.md) for vulnerability reporting.

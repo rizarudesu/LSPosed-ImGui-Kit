@@ -42,5 +42,4 @@ include(
     ":hook:api",
     ":hook:runtime",
     ":hook:feature:subwaysurf",
-    ":hook:feature:universal",
 )

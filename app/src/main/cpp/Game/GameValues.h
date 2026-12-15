@@ -60,6 +60,10 @@ namespace GameValues {
     inline std::atomic<int> pending_add_currency_amount{0}; // Jumlah currency yang ditambahkan
     inline std::atomic<bool> time_scale_dirty{false};
     inline std::atomic<bool> ghost_mode_dirty{false};
+    inline std::atomic<bool> ghost_restore_pending{false};
+    inline std::atomic<bool> game_collider_enable{true};
+    inline int ghost_restore_wait_frames = 0;
+    inline int god_unstick_frames = 0;
 
     // Captured runtime pointers (thread-safe status indicators for UI)
     inline std::atomic<void *> cached_wallet_model{nullptr};
@@ -136,6 +140,9 @@ namespace GameValues {
         feature_free_rewarded_ads = false;
 
         ghost_mode_dirty.store(true);
+        ghost_restore_pending.store(true);
+        ghost_restore_wait_frames = 0;
+        god_unstick_frames = 0;
         time_scale_dirty.store(true);
         ShowToast("All features reset to default");
     }
@@ -143,6 +150,7 @@ namespace GameValues {
     inline void ApplyPresetGodRunner() {
         ResetAll();
         feature_god_mode = true;
+        feature_ghost_mode = false;
         feature_infinite_jump = true;
         feature_fast_lane = true;
         feature_auto_magnet = true;
@@ -154,6 +162,7 @@ namespace GameValues {
     inline void ApplyPresetCoinFarmer() {
         ResetAll();
         feature_god_mode = true;
+        feature_ghost_mode = false;
         feature_auto_magnet = true;
         feature_infinite_powerups = true;
         feature_coin_multiplier = true;
@@ -166,7 +175,8 @@ namespace GameValues {
     }
 
     inline void ApplyPresetMaxChaos() {
-        feature_god_mode = true;
+        // Ghost Mode dan God Mode saling menonaktifkan; pilih Ghost Mode untuk no-clip + kebal stumble.
+        feature_god_mode = false;
         feature_ghost_mode = true;
         feature_infinite_jump = true;
         feature_high_jump = true;
@@ -188,6 +198,7 @@ namespace GameValues {
         feature_unlock_all_boards = true;
         feature_no_ads = true;
         feature_free_rewarded_ads = true;
+        ghost_restore_pending.store(false);
         ghost_mode_dirty.store(true);
         ShowToast("Preset: Max Chaos activated");
     }

@@ -24,6 +24,16 @@ data class MainUiState(
 
     val isVerified: Boolean
         get() = moduleStatus.isVerifiedFor(activeTargetPackage)
+
+    val launchCandidatePackages: List<String>
+        get() = if (!moduleStatus.isModuleActive) {
+            emptyList()
+        } else {
+            activeTargetPackage?.let(::listOf) ?: TargetPackage.ALL
+        }
+
+    val isLaunchTargetDetected: Boolean
+        get() = moduleStatus.isModuleActive && activeTargetPackage != null
 }
 
 class MainViewModel(

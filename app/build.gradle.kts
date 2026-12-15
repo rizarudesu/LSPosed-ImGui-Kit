@@ -65,7 +65,6 @@ dependencies {
     implementation(projects.hook.api)
     implementation(projects.hook.runtime)
     implementation(projects.hook.feature.subwaysurf)
-    implementation(projects.hook.feature.universal)
     implementation(projects.data)
     implementation(projects.domain)
     implementation(projects.core.common)

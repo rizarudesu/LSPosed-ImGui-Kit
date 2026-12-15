@@ -55,6 +55,34 @@ class MainViewModelTest {
         assertThat(vm.state.value.activeTargetPackage).isNull()
         assertThat(vm.state.value.isVerified).isFalse()
         assertThat(vm.state.value.isActivated).isFalse()
+        assertThat(vm.state.value.launchCandidatePackages).isEmpty()
+        assertThat(vm.state.value.isLaunchTargetDetected).isFalse()
+    }
+
+    @Test
+    fun `inactive module hides launch candidates even when stale attached package exists`() {
+        val repo = FakeModuleStatusRepository(
+            ModuleStatus(
+                isModuleActive = false,
+                lastAttachedPackage = TargetPackage.SUBWAY_SURF,
+                lastAttachedHooker = "SubwaySurfHooker",
+            ),
+        )
+        val vm = MainViewModel(repo, FakeFeatureConfigRepository())
+
+        assertThat(vm.state.value.launchCandidatePackages).isEmpty()
+        assertThat(vm.state.value.isLaunchTargetDetected).isFalse()
+    }
+
+    @Test
+    fun `active module without detected target falls back to registered target packages`() {
+        val repo = FakeModuleStatusRepository(
+            ModuleStatus(isModuleActive = true),
+        )
+        val vm = MainViewModel(repo, FakeFeatureConfigRepository())
+
+        assertThat(vm.state.value.launchCandidatePackages).isEqualTo(TargetPackage.ALL)
+        assertThat(vm.state.value.isLaunchTargetDetected).isFalse()
     }
 
     @Test
@@ -77,7 +105,7 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `active module with detected arbitrary package marks verified and universal`() {
+    fun `active module with detected unregistered package marks target unregistered`() {
         val repo = FakeModuleStatusRepository(
             ModuleStatus(isModuleActive = true),
         )
@@ -88,13 +116,15 @@ class MainViewModelTest {
         repo.currentStatus = ModuleStatus(
             isModuleActive = true,
             lastAttachedPackage = "com.example.game",
-            lastAttachedHooker = "UniversalHooker",
+            lastAttachedHooker = "CustomHooker",
         )
         vm.refresh()
 
         assertThat(vm.state.value.activeTargetPackage).isEqualTo("com.example.game")
         assertThat(vm.state.value.isTargetRegistered).isFalse()
         assertThat(vm.state.value.isVerified).isTrue()
+        assertThat(vm.state.value.launchCandidatePackages).containsExactly("com.example.game")
+        assertThat(vm.state.value.isLaunchTargetDetected).isTrue()
     }
 
     @Test
@@ -131,5 +161,7 @@ class MainViewModelTest {
         assertThat(repo.clearCalls).isEqualTo(1)
         assertThat(vm.state.value.activeTargetPackage).isNull()
         assertThat(vm.state.value.isVerified).isFalse()
+        assertThat(vm.state.value.launchCandidatePackages).isEqualTo(TargetPackage.ALL)
+        assertThat(vm.state.value.isLaunchTargetDetected).isFalse()
     }
 }
