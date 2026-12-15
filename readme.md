@@ -1,113 +1,106 @@
 # LSPosed-ImGui-Kit
 
-Template sekaligus implementasi modul **LSPosed + Native Dear ImGui Overlay** (`com.riralab.tmpl.imgui`) berbasis **Clean Architecture multi-modul** untuk game Unity IL2CPP di Android, dilengkapi UI launcher **Jetpack Compose Material 3**, engine **Dear ImGui v1.93.2 + Dobby + KittyMemory**, serta implementasi fitur **Subway Surfers** (`com.kiloo.subwaysurf`, `arm64-v8a`) dengan antarmuka sentuh modern bertema *Obsidian Cyber*.
+LSPosed-ImGui-Kit is an Android LSPosed module (`com.riralab.tmpl.imgui`) for injecting a native Dear ImGui overlay into Unity IL2CPP games without modifying or repacking the target APK. It ships with a Jetpack Compose configuration app, a multi-module hook runtime, a touch-friendly Dear ImGui v1.93.2 overlay (`libxposedmenu.so`), and a working `arm64-v8a` hook suite for Subway Surfers (`com.kiloo.subwaysurf`).
 
----
+## How it differs from [fedes1to/XposedImGuiMenu](https://github.com/fedes1to/XposedImGuiMenu)
 
-## Keunggulan Dibanding Referensi ([fedes1to/XposedImGuiMenu](https://github.com/fedes1to/XposedImGuiMenu))
+This project builds on the runtime injection idea from [fedes1to/XposedImGuiMenu](https://github.com/fedes1to/XposedImGuiMenu), but replaces the single-class template with a modular Kotlin architecture, a working launcher app, safer native loading, and a complete game implementation.
 
-Proyek ini terinspirasi dari konsep dasar [fedes1to/XposedImGuiMenu](https://github.com/fedes1to/XposedImGuiMenu), namun dibangun ulang dan ditingkatkan secara menyeluruh pada sisi arsitektur Kotlin/Android, keamanan loader native, kualitas UI launcher, dan ergonomi menu ImGui:
-
-| Aspek | Referensi (`fedes1to/XposedImGuiMenu`) | `LSPosed-ImGui-Kit` (Repo Ini) |
+| Area | Reference (`fedes1to/XposedImGuiMenu`) | LSPosed-ImGui-Kit |
 | :--- | :--- | :--- |
-| **Arsitektur Proyek** | Single-module `:app`, satu kelas `Inject.java`, tanpa layer domain/testing | **Clean Architecture 10 modul** (`:core:*`, `:domain`, `:data`, `:hook:*`, `:app`) dengan `build-logic` convention plugins & unit test (`JUnit`, `MockK`, `Truth`) |
-| **Launcher & Konfigurasi UI** | Belum ada launcher (`TODO: Implement launcher` pada README referensi) | **Jetpack Compose + Material 3** (`MainActivity`) menampilkan status aktivasi LSPosed, verifikasi hooker, toggle **Activated (ImGui Menu)**, serta ikon & nama target aktif secara otomatis |
-| **Entry Point & Scope LSPosed** | `IXposedHookZygoteInit` (`LoadedApk.createAppFactory`) dengan 1 string `app_name` hardcode | `IXposedHookLoadPackage` + `Instrumentation.callApplicationOnCreate` (`AtomicBoolean` guard, filter proses utama), `AppHookCatalog` per-target + **`UniversalHooker` (`"*"`)** fallback untuk game Unity lain |
-| **Loader Native & Deteksi ABI** | Menyalin `.so` ke `/data/user/0/<pkg>/cache` via `available()` & `Build.SUPPORTED_ABIS[0]` | `NativeImGuiLoader` mendeteksi ABI proses aktual (`Process.is64Bit()` → `SUPPORTED_64_BIT_ABIS` / `SUPPORTED_32_BIT_ABIS`), mengekstrak aman ke `codeCacheDir` secara atomik, lalu memanggil `nativeInit(appContext, gameClassLoader)` |
-| **Resolusi `UnityPlayer` & Input** | `FindClass` di `JNI_OnLoad`, mencari 1 signature `nativeInjectEvent` | `resolveUnityPlayer(env, gameClassLoader)` menggunakan classloader game yang ter-hook, mendukung 2 signature `nativeInjectEvent` (`(InputEvent)Z` dan `(InputEvent, I)Z`), dan guard `std::atomic<bool>` pada `hack_thread` |
-| **IPC & Status Verifikasi** | Tidak tersedia | `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE`) + `ConfigReader` (`XSharedPreferences` dengan fallback `ContentProvider` melalui `ConfigBridgeProvider`) + `HookStatusReporter` |
-| **Tampilan & Arsitektur ImGui** | Window standar `400x400`, `ScaleAllSizes(4.0f)`, 1 checkbox contoh, menu hilang saat tombol Close ditekan | **Dear ImGui v1.93.2** bertema *Obsidian Cyber* (`MenuTheme.h`, `MenuWidgets.h`, `Menu.h`): skala responsif berbasis DP (portrait/landscape), floating pill draggable (`SUBWAY MOD [N]`), animasi `ToggleSwitch`, `StepperSlider` (`-`/`+`), toast feedback, dan antrean `std::atomic` **thread-safe** ke Unity Main Thread (`UnityTimeManager::Update`) |
-| **Dependensi Native & Clone** | Mengandalkan `.gitmodules` (harus `git clone --recursive`) + menyertakan binary curl prebuilt | Dependensi `ImGui`, `Dobby`, dan `KittyMemory` terintegrasi rapi tanpa submodule sehingga cukup `git clone` biasa tanpa `--recursive` |
-| **Fitur Siap Pakai** | Template kosong (`Hooks.h` / `GameValues.h` placeholder) | **20+ fitur Subway Surfers (`arm64-v8a`)** siap pakai dalam 5 tab (**Player**, **Powers**, **Economy**, **Unlocks**, **Presets**) |
+| Project layout | Single `:app` module with one `Inject.java` class and no tests | 10 Gradle modules (`:core:*`, `:domain`, `:data`, `:hook:*`, `:app`) using `build-logic` convention plugins and JVM/Android unit tests (`JUnit`, `MockK`, `Truth`) |
+| Launcher app | None (`TODO: Implement launcher` in the reference README) | Jetpack Compose Material 3 app (`MainActivity`) showing LSPosed activation state, attached hooker status, an activation switch (`FeatureKey.IMGUI_ACTIVATED`), and the detected target app name and icon |
+| Xposed entry and routing | `IXposedHookZygoteInit` hooking `LoadedApk.createAppFactory` with a hardcoded `app_name` string | `IXposedHookLoadPackage` hooking `Instrumentation.callApplicationOnCreate` with an `AtomicBoolean` guard, main-process filtering, `AppHookCatalog` per-game routing, and a `UniversalHooker` (`"*"`) fallback |
+| Native `.so` loading | Writes raw bytes from `available()` into `/data/user/0/<pkg>/cache` using `Build.SUPPORTED_ABIS[0]` | `NativeImGuiLoader` inspects `Process.is64Bit()` to pick `SUPPORTED_64_BIT_ABIS` or `SUPPORTED_32_BIT_ABIS`, copies to `codeCacheDir` via an atomic `renameTo`, and calls `nativeInit(appContext, gameClassLoader)` |
+| `UnityPlayer` and input hooks | Calls `FindClass` inside `JNI_OnLoad` and looks up a single `nativeInjectEvent` signature | Calls `resolveUnityPlayer(env, gameClassLoader)` using the target game's `ClassLoader`, handles both `nativeInjectEvent` signatures (`(InputEvent)Z` and `(InputEvent, I)Z`), and guards `hack_thread` with `std::atomic<bool>` |
+| Config and status IPC | None | `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE`) paired with `ConfigReader` (`XSharedPreferences` with `ContentProvider` fallback via `ConfigBridgeProvider`) and `HookStatusReporter` |
+| ImGui overlay and thread safety | Default `400x400` window with `ScaleAllSizes(4.0f)`, one sample checkbox, and no way to reopen after closing | Dear ImGui v1.93.2 (`MenuTheme.h`, `MenuWidgets.h`, `Menu.h`) with DP-based responsive scaling, a draggable minimized pill (`SUBWAY MOD [N]`), animated switches, `-`/`+` stepper sliders, toast alerts, and `std::atomic` queues flushed on the Unity main thread (`UnityTimeManager::Update`) |
+| Native dependencies | Uses `.gitmodules` (requires `git clone --recursive`) plus prebuilt curl binaries | Vendors ImGui, Dobby, and KittyMemory as plain source trees, so a standard `git clone` builds right away |
+| Game hooks | Empty placeholder `Hooks.h` and `GameValues.h` | Complete 5-tab Subway Surfers (`arm64-v8a`) hook implementation in `Game/` |
 
----
+## Subway Surfers features (`arm64-v8a`)
 
-## Fitur Bawaan Subway Surfers (`arm64-v8a`)
+You toggle and adjust all features inside the game through the 5-tab overlay (`app/src/main/cpp/Menu.h`, `Game/GameValues.h`, `Game/Hooks.h`, `Game/Pointers.h`).
 
-Seluruh fitur dikendalikan langsung di dalam game melalui overlay ImGui 5-tab (`app/src/main/cpp/Menu.h`, `Game/GameValues.h`, `Game/Hooks.h`, `Game/Pointers.h`):
+### Player tab
+- `God Mode` blocks death and stumble calls in `StumbleBehaviour`, `CharacterStumble`, `NoLowerCollision`, and `NoCornerCollision`.
+- `Ghost Mode (No Clip)` turns off obstacle colliders via `CharacterMotor::set_ColliderEnable(false)` and `CharacterCollision::get_ColliderEnable`.
+- `Infinite Air Jump` overrides `get_CanJump`, `get_HasMultiJumpsRemaining`, and `get_JumpLimit` so you can keep jumping mid-air.
+- `High Jump` (`1.0x` to `5.0x`) and `Low Gravity` (`0.20x` to `2.00x`) scale jump height and gravity in `CharacterMotorAbilities`.
+- `Run Speed Hack` (`1.0x` to `6.0x`), `Fast Lane Switch`, and `Game TimeScale` (`0.25x` to `4.00x`) adjust movement and game speed while keeping `0.0f` intact when the game pauses.
 
-1. **Tab `Player` (Survivability, Movement & Physics)**
-   - **God Mode**: Kebal tabrakan kereta/penghalang dan bebas stumble (`StumbleBehaviour`, `CharacterStumble`, `NoLowerCollision`, `NoCornerCollision`).
-   - **Ghost Mode (No Clip)**: Menembus rintangan via `CharacterMotor::set_ColliderEnable(false)` / `CharacterCollision`.
-   - **Infinite Air Jump**: Lompat di udara tanpa batas (`get_CanJump`, `get_HasMultiJumpsRemaining`, `get_JumpLimit`).
-   - **High Jump** (`1.0x – 5.0x`) & **Low Gravity** (`0.20x – 2.00x`).
-   - **Run Speed Hack** (`1.0x – 6.0x`), **Fast Lane Switch**, dan **Game TimeScale** (`0.25x – 4.00x`, tetap menjaga `0.0f` saat game di-pause).
-2. **Tab `Powers` (Modifiers & Instant Spawn)**
-   - **Infinite Powerups**: Menahan `_elapsedTime` powerup aktif (dengan opsi **Include Jetpack Flight** agar aman saat ingin turun).
-   - **Powerup Duration Boost** (`1.0x – 10.0x`) & **Auto Coin Magnet**.
-   - **Instant Spawn (Unity Main Thread)**: Tombol cepat untuk **Jetpack**, **Coin Magnet**, **Super Sneakers**, **2x Score**, **Hoverboard**, **Shield**, dan **Headstart Boost**.
-3. **Tab `Economy` (Wallet, Revive & Multipliers)**
-   - **Unlimited Wallet**: Saldo melimpah + proteksi belanja tanpa mengurangi saldo (`WalletModel::GetCurrency`, `CanAfford`, `RemoveCurrency`).
-   - **Free Key Revive**: Revive tanpa mengurangi Keys.
-   - **Coin Pickup Multiplier** (`1x – 100x`) & **Custom Score Multiplier** (`30x – 500x`).
-   - **Inject Persistent Currency**: Tambah **+100K Coins**, **+500 Keys**, **+100 Boards**, dan **+100 Boosters** langsung ke `WalletModel`.
-4. **Tab `Unlocks` (Collection & Ads Bypass)**
-   - **Unlock All Characters**: Membuka seluruh karakter dan outfit.
-   - **Unlock All Hoverboards**: Membuka seluruh hoverboard dan upgrade board.
-   - **No Interstitial & Banners**: Memblokir iklan pop-up interstitial dan banner.
-   - **Instant Rewarded Ads**: Klik tombol rewarded ad langsung mengklaim hadiah tanpa menunggu iklan (tetap aktif meski offline/capped).
-5. **Tab `Presets` (Quick Presets & Diagnostics)**
-   - Preset sekali ketuk: **God Runner**, **Coin Farmer**, **Max Chaos**, dan **Reset All**.
-   - Diagnostik runtime: base address `libil2cpp.so`, status pointer `Motor` / `Power` / `Wallet`, serta jumlah mod aktif.
+### Powers tab
+- `Infinite Powerups` resets `_elapsedTime` while a powerup is active (`Status == 1`), with a separate `Include Jetpack Flight` toggle so you do not get stuck flying unless you want to.
+- `Powerup Duration Boost` (`1.0x` to `10.0x`) multiplies base durations in `PowerConfig::GetDuration`.
+- `Auto Coin Magnet` keeps the magnet active during runs.
+- Instant spawn buttons queue main-thread calls to `CharacterPower::ActivateOrAddPower` for Jetpack, Coin Magnet, Super Sneakers, 2x Score, Hoverboard, Shield, and Headstart Boost.
 
----
+### Economy tab
+- `Unlimited Wallet` returns at least `99,999,999` for main wallet currencies, forces `CanAfford` to return `true`, and skips `RemoveCurrency` deductions.
+- `Free Key Revive` prevents key consumption on crash revives in `CoreRunnerManager` and `RunSessionData`.
+- `Coin Pickup Multiplier` (`1x` to `100x`) scales in-run coin pickups, and `Custom Score Multiplier` (`30x` to `500x`) overrides base and run score multipliers.
+- Persistent currency buttons queue `WalletModel::AddCurrency` on the Unity main thread (`+100K Coins`, `+500 Keys`, `+100 Boards`, `+100 Boosters`).
 
-## Arsitektur Modul
+### Unlocks tab
+- `Unlock All Characters` marks all characters and outfits as owned and unlocked across `AvailableCharacter`, `CharactersManager`, `CharactersInventoryModel`, and `ItemSourceManager`.
+- `Unlock All Hoverboards` marks all boards and board upgrades as owned across `AvailableBoard`, `BoardsInventoryModel`, and `ItemSourceManager`.
+- `No Interstitial & Banners` blocks interstitial triggers in `AdPlacementsManager::ShouldShowInterstitial` and skips banner display in `AdPlacementsBannersController::Show`.
+- `Instant Rewarded Ads` keeps ad reward buttons active and resolves `AdsButtonWidget::PlayAd` directly through `NotifySuccess` without waiting for an ad.
+
+### Presets tab
+- One-tap presets (`God Runner`, `Coin Farmer`, `Max Chaos`, `Reset All`) update toggles and multipliers together.
+- Runtime diagnostics print the `libil2cpp.so` base address, captured hook status (`Motor`, `Power`, `Wallet`), and the active mod count.
+
+## Module architecture
 
 ```text
-app ──▶ hook/feature/subwaysurf ──▶ hook/runtime / hook/api ──▶ domain ──▶ core/common
- │  └──▶ hook/feature/universal ──┘        │
- └──▶ data ────────────────────────────────┴──────────────────▶ core/config
+app ---> hook/feature/subwaysurf ---> hook/runtime & hook/api ---> domain ---> core/common
+ |  \--> hook/feature/universal --/          |
+ \-----> data -------------------------------┴-------------------> core/config
 ```
 
-- `core/common` — antarmuka `Logger`, ekstensi `ClassLoader`, dan helper logging.
-- `core/config` — konstanta kontrak IPC konfigurasi (`ConfigContract`).
-- `core/testing` — utilitas pengujian (`FakeLogger`).
-- `domain` — model, kontrak repository, dan usecase murni JVM (tanpa dependensi Android/Xposed).
-- `data` — `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE` dengan fallback `MODE_PRIVATE`) dan `ConfigBridgeProvider`.
-- `hook/api` — kontrak `Hooker`, `CompositeHooker`, `FeatureHook`, `HookCatalog`, dan `HookContext`.
-- `hook/runtime` — `HookDispatcher`, `ConfigReader`, `HookStatusReporter`, `NativeImGuiLoader`, `XposedLogger`, dan `XposedCompat`.
-- `hook/feature/subwaysurf` & `hook/feature/universal` — hooker khusus target (`com.kiloo.subwaysurf`) serta fallback universal untuk game Unity lain.
-- `app` — entry LSPosed (`XposedEntry`), UI Jetpack Compose (`MainActivity`), DI (`AppContainer`, `AppHookCatalog`), dan kode native ImGui C++ (`app/src/main/cpp/`).
-- `build-logic` — convention plugins Gradle (`mymodule.android.application`, `mymodule.android.library`, `mymodule.android.compose`, `mymodule.jvm.library`).
+Dependencies point strictly inward toward `domain` and `core`. The `domain` and `core` modules stay pure JVM Kotlin with no Android or Xposed imports so unit tests run directly on the host.
 
----
+- `core/common`: `Logger` interface, logging helpers, and `ClassLoader` extensions.
+- `core/config`: shared IPC preference and provider constants (`ConfigContract`).
+- `core/testing`: test helpers (`FakeLogger`).
+- `domain`: pure JVM models (`FeatureConfig`, `FeatureKey`, `ModuleStatus`, `TargetPackage`), repository contracts, and use cases (`IsFeatureEnabled`, `ResolveActiveFeatures`).
+- `data`: `PrefsFeatureConfigRepository` (`MODE_WORLD_READABLE` with `MODE_PRIVATE` fallback), `LocalModuleStatusRepository`, and `ConfigBridgeProvider`.
+- `hook/api`: `Hooker`, `CompositeHooker`, `FeatureHook`, `HookCatalog`, and `HookContext`.
+- `hook/runtime`: `HookDispatcher`, `ConfigReader`, `HookStatusReporter`, `NativeImGuiLoader`, `XposedLogger`, and `XposedCompat`.
+- `hook/feature/subwaysurf` and `hook/feature/universal`: package-specific hooker for `com.kiloo.subwaysurf` and wildcard fallback hooker (`*`) for other Unity games.
+- `app`: LSPosed entry (`XposedEntry`), Jetpack Compose UI (`MainActivity`, `MainViewModel`), DI wiring (`AppContainer`, `AppHookCatalog`), and C++ native overlay (`app/src/main/cpp/`).
+- `build-logic`: Gradle convention plugins (`mymodule.android.application`, `mymodule.android.library`, `mymodule.android.compose`, `mymodule.jvm.library`).
 
-## Prasyarat, Build & Pengujian
+## Requirements, build, and tests
 
-- **Android SDK** (`compileSdk` / `targetSdk` 35, `minSdk` 26) — pastikan `ANDROID_HOME` atau `local.properties` (`sdk.dir=...`) tersedia.
-- **NDK** `28.2.13676358` & **CMake** `3.22.1`.
-- **JDK**: mendukung JDK 17–25 (bytecode target JVM 17; gunakan Gradle 9.2+ jika menjalankan build dengan JDK 25).
+- Android SDK with `compileSdk` 35, `targetSdk` 35, `minSdk` 26 (`ANDROID_HOME` or `local.properties` configured).
+- Android NDK `28.2.13676358` and CMake `3.22.1`.
+- JDK 17 to 25 (JVM bytecode target is 17; use Gradle 9.2+ when running on JDK 25).
 
 ```bash
-# Verifikasi konfigurasi Gradle
+# Verify Gradle configuration
 gradle help
 
-# Jalankan seluruh unit test
+# Run JVM and Android unit tests
 gradle :domain:test :hook:api:testDebugUnitTest :hook:runtime:testDebugUnitTest :app:testDebugUnitTest
 
-# Build APK debug (termasuk kompilasi native libxposedmenu.so)
+# Build the debug APK and compile libxposedmenu.so (arm64-v8a and armeabi-v7a)
 gradle :app:assembleDebug
 ```
 
-*(Ganti `gradle` dengan `./gradlew` jika wrapper sudah dibuat.)*
+Replace `gradle` with `./gradlew` if you generate a local Gradle wrapper.
 
----
+## LSPosed setup
 
-## Pemasangan di LSPosed
+1. Install `app/build/outputs/apk/debug/app-debug.apk` on an `arm64-v8a` Android device (or an Android 11+ `x86_64` emulator with `arm64-v8a` translation) running LSPosed.
+2. Open LSPosed Manager, enable this module, and select the target game package (`com.kiloo.subwaysurf`) in Scope. Select the target app itself rather than `System Framework`. If the game does not appear in Scope, open the overflow menu -> `Hide` in LSPosed Manager and uncheck `Games`.
+3. Open the module app and turn on `Activated (ImGui Menu)`.
+4. Launch the game. The overlay opens on top of the game and can be collapsed into a draggable pill.
 
-1. Install APK hasil build (`app/build/outputs/apk/debug/app-debug.apk`) pada perangkat/emulator Android **berbasis `arm64-v8a`** (atau Android 11+ `x86_64` dengan ARM64 translation) yang terpasang LSPosed.
-2. Buka **LSPosed Manager**, aktifkan modul ini, lalu centang aplikasi target (misalnya **Subway Surfers** `com.kiloo.subwaysurf`) pada **Scope**.
-   - Yang dicentang pada Scope adalah **aplikasi target**, bukan `System Framework`.
-   - Jika game tidak tampil di daftar Scope, buka menu `⋮` → **Hide** di LSPosed Manager dan hilangkan centang **Games**.
-3. Buka aplikasi modul dan pastikan switch **Activated (ImGui Menu)** menyala (`ON`).
-4. Jalankan game target; menu overlay ImGui akan muncul dan dapat di-minimize menjadi floating pill.
+## Adding or changing targets
 
----
-
-## Menambah / Mengganti Target Game
-
-1. Tambahkan konstanta package di `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt`.
-2. *(Opsional)* Tambahkan `<meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />` di `AndroidManifest.xml` & `app/src/main/res/values/arrays.xml`.
-3. Buat modul `hook/feature/<target>/` yang mengimplementasikan `Hooker` / `CompositeHooker`, lalu daftarkan di `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt`.
-4. Sesuaikan offset & fitur native di `app/src/main/cpp/Game/` (`GameValues.h`, `Pointers.h`, `Patches.h`, `Hooks.h`) serta UI di `app/src/main/cpp/Menu.h`.
+1. Add or update the target package constant in `domain/src/main/kotlin/com/riralab/tmpl/img/domain/model/TargetPackage.kt`.
+2. Optionally declare static scope recommendations in `app/src/main/AndroidManifest.xml` (`xposedscope`) and `app/src/main/res/values/arrays.xml`.
+3. Add a feature module under `hook/feature/<target>/` implementing `Hooker` or `CompositeHooker` and register it in `app/src/main/kotlin/com/riralab/tmpl/img/di/AppHookCatalog.kt`.
+4. Update offsets, hooks, and UI controls in `app/src/main/cpp/Game/` (`GameValues.h`, `Pointers.h`, `Patches.h`, `Hooks.h`) and `app/src/main/cpp/Menu.h`.
