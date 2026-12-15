@@ -13,6 +13,17 @@ struct Vec3 {
     float z;
 };
 
+struct RaycastHitData {
+    Vec3 point;
+    Vec3 normal;
+    uint32_t faceID;
+    float distance;
+    float uvX;
+    float uvY;
+    int32_t collider;
+};
+static_assert(sizeof(RaycastHitData) == 44, "UnityEngine.RaycastHit size mismatch");
+
 inline Pointer<float(const void *)> Time_get_timeScale;
 inline Pointer<void(float, const void *)> Time_set_timeScale;
 
@@ -25,6 +36,9 @@ inline Pointer<void(void *, const void *)> CharacterMotor_MoveToNearestLane;
 inline Pointer<void(void *, const void *)> CharacterCollision_ClearImpactFrame;
 inline Pointer<void(void *, bool, const void *)> CharacterController_set_detectCollisions;
 inline Pointer<bool(Vec3, Vec3, float, int32_t, int32_t, const void *)> Physics_RaycastMask;
+inline Pointer<bool(Vec3, Vec3, RaycastHitData *, float, int32_t, int32_t, const void *)> Physics_RaycastHit;
+inline Pointer<int32_t(void *, const void *)> PickupDetector_get_LayerMask;
+inline Pointer<void(void *, RaycastHitData, const void *)> PickupDetector_HandleObjectHit;
 
 inline Pointer<void *(void *, int32_t, int32_t, int32_t, const void *)> CharacterPower_ActivateOrAddPower;
 inline Pointer<bool(void *, int32_t, const void *)> CharacterPower_IsPowerActive;
@@ -50,6 +64,9 @@ inline void Pointers() {
     CharacterCollision_ClearImpactFrame = OFFSET("0x1F44ED4");
     CharacterController_set_detectCollisions = OFFSET("0x455E190");
     Physics_RaycastMask = OFFSET("0x4558118");
+    Physics_RaycastHit = OFFSET("0x4558604");
+    PickupDetector_get_LayerMask = OFFSET("0x25C445C");
+    PickupDetector_HandleObjectHit = OFFSET("0x25C4528");
 
     CharacterPower_ActivateOrAddPower = OFFSET("0x1F74CCC");
     CharacterPower_IsPowerActive = OFFSET("0x1F75328");

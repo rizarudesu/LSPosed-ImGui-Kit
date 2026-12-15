@@ -82,6 +82,7 @@ namespace GameValues {
     inline std::atomic<void *> cached_wallet_model{nullptr};
     inline std::atomic<void *> cached_character_motor{nullptr};
     inline std::atomic<void *> cached_character_power{nullptr};
+    inline std::atomic<void *> cached_pickup_detector{nullptr};
     inline std::atomic<bool> motor_ready{false};
     inline std::atomic<bool> power_ready{false};
     inline std::atomic<bool> wallet_ready{false};

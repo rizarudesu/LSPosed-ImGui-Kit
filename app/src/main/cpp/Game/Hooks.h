@@ -13,6 +13,20 @@
 
 namespace {
 
+inline thread_local bool g_inGhostInternalCall = false;
+inline thread_local bool g_inPickupScope = false;
+
+struct ScopedFlag {
+    bool &flag;
+    bool prev;
+    explicit ScopedFlag(bool &target) : flag(target), prev(target) {
+        flag = true;
+    }
+    ~ScopedFlag() {
+        flag = prev;
+    }
+};
+
 // ============================================================================
 // 1. Unity Main Thread Tick & TimeScale
 // ============================================================================
@@ -65,36 +79,42 @@ inline bool IsCharacterOverlappingObstacle(void *motor) {
         return false;
     }
 
-    Vec3 center = CharacterMotor_get_WorldBodyCenterPosition(motor, nullptr);
+    const Vec3 center = CharacterMotor_get_WorldBodyCenterPosition(motor, nullptr);
     constexpr int32_t kAllLayers = -1;
     // QueryTriggerInteraction.Ignore = 1 agar trigger koin/zona tidak dianggap tembok.
     constexpr int32_t kIgnoreTriggers = 1;
-    const float probeY = center.y + 0.25f;
+    const float probeY = center.y + 0.5f;
 
-    if (Physics_RaycastMask(Vec3{center.x, probeY, center.z + 1.6f}, Vec3{0.0f, 0.0f, -1.0f}, 3.2f, kAllLayers, kIgnoreTriggers, nullptr)) {
-        return true;
-    }
-    if (Physics_RaycastMask(Vec3{center.x, probeY, center.z - 1.6f}, Vec3{0.0f, 0.0f, 1.0f}, 3.2f, kAllLayers, kIgnoreTriggers, nullptr)) {
-        return true;
-    }
-    if (Physics_RaycastMask(Vec3{center.x - 0.9f, probeY, center.z}, Vec3{1.0f, 0.0f, 0.0f}, 1.8f, kAllLayers, kIgnoreTriggers, nullptr)) {
-        return true;
-    }
-    if (Physics_RaycastMask(Vec3{center.x + 0.9f, probeY, center.z}, Vec3{-1.0f, 0.0f, 0.0f}, 1.8f, kAllLayers, kIgnoreTriggers, nullptr)) {
-        return true;
-    }
-    if (Physics_RaycastMask(Vec3{center.x, center.y + 2.4f, center.z}, Vec3{0.0f, -1.0f, 0.0f}, 2.4f, kAllLayers, kIgnoreTriggers, nullptr)) {
-        return true;
+    struct RayProbe {
+        Vec3 origin;
+        Vec3 dir;
+        float dist;
+    };
+    // Skala WorldConstants: CellWidth=20, CellHeight=14, CellDepth=11.25.
+    // Probe X dibatasi ±7.5f agar tetap berada di dalam lane aktif (lebar 20).
+    const RayProbe probes[] = {
+        {Vec3{center.x, probeY, center.z + 8.0f}, Vec3{0.0f, 0.0f, -1.0f}, 16.0f},
+        {Vec3{center.x, probeY, center.z - 8.0f}, Vec3{0.0f, 0.0f, 1.0f}, 16.0f},
+        {Vec3{center.x - 7.5f, probeY, center.z}, Vec3{1.0f, 0.0f, 0.0f}, 15.0f},
+        {Vec3{center.x + 7.5f, probeY, center.z}, Vec3{-1.0f, 0.0f, 0.0f}, 15.0f},
+        {Vec3{center.x, center.y + 12.0f, center.z}, Vec3{0.0f, -1.0f, 0.0f}, 11.0f},
+    };
+    for (const auto &probe : probes) {
+        if (Physics_RaycastMask(probe.origin, probe.dir, probe.dist, kAllLayers, kIgnoreTriggers, nullptr)) {
+            return true;
+        }
     }
     return false;
 }
 
-inline void RestoreCharacterCollision(void *motor) {
+inline void SetGhostColliderBypass(void *motor, bool bypass) {
     if (motor == nullptr) {
         return;
     }
 
-    if (CharacterMotor_get_WorldPlacerPosition.isValid() && CharacterMotor_MoveToNearestLane.isValid()) {
+    ScopedFlag guard(g_inGhostInternalCall);
+
+    if (!bypass && CharacterMotor_get_WorldPlacerPosition.isValid() && CharacterMotor_MoveToNearestLane.isValid()) {
         Vec3 pos = CharacterMotor_get_WorldPlacerPosition(motor, nullptr);
         if (pos.x < -25.0f || pos.x > 25.0f) {
             CharacterMotor_MoveToNearestLane(motor, nullptr);
@@ -106,15 +126,15 @@ inline void RestoreCharacterCollision(void *motor) {
         CharacterCollision_ClearImpactFrame(collision, nullptr);
     }
 
-    const bool shouldEnable = GameValues::game_collider_enable.load();
+    const bool targetEnable = bypass ? false : GameValues::game_collider_enable.load();
     void *controller = GetField<void *>(motor, 0xC0);
     if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
-        CharacterController_set_detectCollisions(controller, shouldEnable, nullptr);
+        CharacterController_set_detectCollisions(controller, targetEnable, nullptr);
     }
 
     const bool isFlying = CharacterMotor_get_IsFlying.isValid() && CharacterMotor_get_IsFlying(motor, nullptr);
-    if (!isFlying && CharacterMotor_set_ColliderEnable.isValid()) {
-        CharacterMotor_set_ColliderEnable(motor, shouldEnable, nullptr);
+    if ((bypass || !isFlying) && CharacterMotor_set_ColliderEnable.isValid()) {
+        CharacterMotor_set_ColliderEnable(motor, targetEnable, nullptr);
     }
 }
 
@@ -135,6 +155,7 @@ inline void hook_CharacterMotor_ResetMotor(void *instance, bool soft, const void
     GameValues::god_unstick_frames.store(0);
     GameValues::ghost_restore_wait_frames.store(0);
     GameValues::cached_character_motor.store(nullptr);
+    GameValues::cached_pickup_detector.store(nullptr);
     GameValues::motor_ready.store(false);
     if (!GameValues::feature_ghost_mode) {
         GameValues::ghost_restore_pending.store(false);
@@ -149,15 +170,12 @@ inline void hook_CharacterMotor_UpdateMovement(void *instance, const void *metho
         GameValues::motor_ready.store(true);
         GameValues::in_active_run.store(true);
 
-        void *controller = GetField<void *>(instance, 0xC0);
         if (GameValues::feature_ghost_mode) {
             GameValues::ghost_mode_dirty.store(false);
             GameValues::ghost_restore_pending.store(false);
             GameValues::ghost_restore_wait_frames.store(0);
             GameValues::god_unstick_frames.store(0);
-            if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
-                CharacterController_set_detectCollisions(controller, false, nullptr);
-            }
+            SetGhostColliderBypass(instance, true);
         } else if (GameValues::god_unstick_frames.load() > 0) {
             int remainingUnstick = GameValues::god_unstick_frames.fetch_sub(1) - 1;
             int waitFrames = GameValues::ghost_restore_wait_frames.fetch_add(1) + 1;
@@ -165,25 +183,21 @@ inline void hook_CharacterMotor_UpdateMovement(void *instance, const void *metho
                 (remainingUnstick > 0 || IsCharacterOverlappingObstacle(instance)) &&
                 waitFrames < 90;
             if (keepBypass) {
-                if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
-                    CharacterController_set_detectCollisions(controller, false, nullptr);
-                }
+                SetGhostColliderBypass(instance, true);
             } else {
                 GameValues::god_unstick_frames.store(0);
                 GameValues::ghost_restore_wait_frames.store(0);
-                RestoreCharacterCollision(instance);
+                SetGhostColliderBypass(instance, false);
             }
         } else if (GameValues::ghost_restore_pending.load() || GameValues::ghost_mode_dirty.exchange(false)) {
             GameValues::ghost_restore_pending.store(true);
             int waitFrames = GameValues::ghost_restore_wait_frames.fetch_add(1) + 1;
             if (IsCharacterOverlappingObstacle(instance) && waitFrames < 120) {
-                if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
-                    CharacterController_set_detectCollisions(controller, false, nullptr);
-                }
+                SetGhostColliderBypass(instance, true);
             } else {
                 GameValues::ghost_restore_pending.store(false);
                 GameValues::ghost_restore_wait_frames.store(0);
-                RestoreCharacterCollision(instance);
+                SetGhostColliderBypass(instance, false);
             }
         }
     }
@@ -196,11 +210,17 @@ inline bool hook_CharacterMotor_CanChangeLane(void *instance, int32_t direction,
         // CharacterMotor._laneStateInfo (0x108) + LaneStateInfo.TargetLane (0x14) = 0x11C
         int32_t targetLane = GetField<int32_t>(instance, 0x11C);
         int32_t nextLane = targetLane + direction;
-        if (nextLane < 0 || nextLane > 2) {
-            return false;
-        }
+        return nextLane >= 0 && nextLane <= 2;
     }
     return old_CharacterMotor_CanChangeLane(instance, direction, method);
+}
+
+inline bool (*old_CharacterMotor_IsChangingLaneTowardsBoundary)(void *instance, int32_t direction, const void *method) = nullptr;
+inline bool hook_CharacterMotor_IsChangingLaneTowardsBoundary(void *instance, int32_t direction, const void *method) {
+    if (GameValues::feature_ghost_mode) {
+        return false;
+    }
+    return old_CharacterMotor_IsChangingLaneTowardsBoundary(instance, direction, method);
 }
 
 inline bool (*old_CharacterMotor_get_CanJump)(void *instance, const void *method) = nullptr;
@@ -339,18 +359,30 @@ inline void hook_CharacterStumble_StumbleType(void *instance, int32_t group, int
 
 inline bool (*old_CharacterCollision_get_ColliderEnable)(void *instance, const void *method) = nullptr;
 inline bool hook_CharacterCollision_get_ColliderEnable(void *instance, const void *method) {
+    if (g_inGhostInternalCall) {
+        return old_CharacterCollision_get_ColliderEnable(instance, method);
+    }
+    if (g_inPickupScope) {
+        return true;
+    }
     if (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames.load() > 0) {
-        return GameValues::game_collider_enable.load();
+        return false;
     }
     return old_CharacterCollision_get_ColliderEnable(instance, method);
 }
 
 inline void (*old_CharacterCollision_set_ColliderEnable)(void *instance, bool value, const void *method) = nullptr;
 inline void hook_CharacterCollision_set_ColliderEnable(void *instance, bool value, const void *method) {
-    GameValues::game_collider_enable.store(value);
+    if (!g_inGhostInternalCall) {
+        GameValues::game_collider_enable.store(value);
+    }
     old_CharacterCollision_set_ColliderEnable(instance, value, method);
-    if (instance != nullptr &&
+    if (!g_inGhostInternalCall && instance != nullptr &&
         (GameValues::feature_ghost_mode || GameValues::ghost_restore_pending.load() || GameValues::god_unstick_frames.load() > 0)) {
+        ScopedFlag guard(g_inGhostInternalCall);
+        if (value) {
+            old_CharacterCollision_set_ColliderEnable(instance, false, method);
+        }
         void *controller = GetField<void *>(instance, 0x30);
         if (controller != nullptr && CharacterController_set_detectCollisions.isValid()) {
             CharacterController_set_detectCollisions(controller, false, nullptr);
@@ -382,8 +414,63 @@ inline void hook_CharacterCollision_OnControllerColliderHit(void *instance, void
     old_CharacterCollision_OnControllerColliderHit(instance, hit, method);
 }
 
+inline void CollectPickupsNearCharacter(void *pickupDetector) {
+    if (pickupDetector == nullptr ||
+        !GameValues::in_active_run.load() ||
+        !Physics_RaycastHit.isValid() ||
+        !PickupDetector_HandleObjectHit.isValid() ||
+        !CharacterMotor_get_WorldBodyCenterPosition.isValid() ||
+        !CharacterMotor_get_IsActive.isValid()) {
+        return;
+    }
+
+    if (Time_get_timeScale.isValid() && Time_get_timeScale(nullptr) <= 0.01f) {
+        return;
+    }
+
+    void *motor = GetField<void *>(pickupDetector, 0x20);
+    if (motor == nullptr || !CharacterMotor_get_IsActive(motor, nullptr)) {
+        return;
+    }
+
+    int32_t layerMask = PickupDetector_get_LayerMask.isValid()
+        ? PickupDetector_get_LayerMask(pickupDetector, nullptr)
+        : GetField<int32_t>(pickupDetector, 0x60);
+    if (layerMask == 0) {
+        layerMask = GetField<int32_t>(pickupDetector, 0x60);
+        if (layerMask == 0) {
+            return;
+        }
+    }
+
+    const Vec3 center = CharacterMotor_get_WorldBodyCenterPosition(motor, nullptr);
+    constexpr int32_t kCollideTriggers = 2;
+    struct PickupProbe {
+        Vec3 origin;
+        Vec3 dir;
+        float dist;
+    };
+    // Sapuan rapat seukuran hitbox karakter di lane aktif saja (tanpa efek magnet antar-lane).
+    const PickupProbe probes[] = {
+        {Vec3{center.x, center.y, center.z - 5.0f}, Vec3{0.0f, 0.0f, 1.0f}, 12.0f},
+        {Vec3{center.x, center.y - 2.0f, center.z - 5.0f}, Vec3{0.0f, 0.0f, 1.0f}, 12.0f},
+        {Vec3{center.x, center.y + 2.5f, center.z - 5.0f}, Vec3{0.0f, 0.0f, 1.0f}, 12.0f},
+        {Vec3{center.x, center.y + 5.0f, center.z}, Vec3{0.0f, -1.0f, 0.0f}, 7.5f},
+        {Vec3{center.x - 4.0f, center.y, center.z}, Vec3{1.0f, 0.0f, 0.0f}, 8.0f},
+    };
+    for (const auto &probe : probes) {
+        RaycastHitData hit{};
+        if (Physics_RaycastHit(probe.origin, probe.dir, &hit, probe.dist, layerMask, kCollideTriggers, nullptr)) {
+            PickupDetector_HandleObjectHit(pickupDetector, hit, nullptr);
+        }
+    }
+}
+
 inline bool (*old_PickupDetector_ShouldSkipCheckCollisions)(void *instance, const void *method) = nullptr;
 inline bool hook_PickupDetector_ShouldSkipCheckCollisions(void *instance, const void *method) {
+    if (instance != nullptr) {
+        GameValues::cached_pickup_detector.store(instance);
+    }
     if (GameValues::feature_ghost_mode && GameValues::in_active_run.load() && instance != nullptr) {
         if (Time_get_timeScale.isValid() && Time_get_timeScale(nullptr) <= 0.01f) {
             return true;
@@ -394,6 +481,19 @@ inline bool hook_PickupDetector_ShouldSkipCheckCollisions(void *instance, const 
         }
     }
     return old_PickupDetector_ShouldSkipCheckCollisions(instance, method);
+}
+
+inline void (*old_ObjectDetector_Update)(void *instance, const void *method) = nullptr;
+inline void hook_ObjectDetector_Update(void *instance, const void *method) {
+    if (instance != nullptr &&
+        GameValues::feature_ghost_mode &&
+        instance == GameValues::cached_pickup_detector.load()) {
+        ScopedFlag pickupGuard(g_inPickupScope);
+        old_ObjectDetector_Update(instance, method);
+        CollectPickupsNearCharacter(instance);
+        return;
+    }
+    old_ObjectDetector_Update(instance, method);
 }
 
 // ============================================================================
@@ -587,6 +687,7 @@ inline void hook_CoreRunnerManager_FinishGame(void *instance, const void *method
     GameValues::power_ready.store(false);
     GameValues::cached_character_motor.store(nullptr);
     GameValues::cached_character_power.store(nullptr);
+    GameValues::cached_pickup_detector.store(nullptr);
     GameValues::pending_power_spawn.store(0);
     old_CoreRunnerManager_FinishGame(instance, method);
 }
@@ -725,6 +826,7 @@ inline void Hooks() {
     HOOK("0x1F47DB8", hook_CharacterMotor_ResetMotor, old_CharacterMotor_ResetMotor);
     HOOK("0x1F4A008", hook_CharacterMotor_UpdateMovement, old_CharacterMotor_UpdateMovement);
     HOOK("0x1F491D8", hook_CharacterMotor_CanChangeLane, old_CharacterMotor_CanChangeLane);
+    HOOK("0x1F49234", hook_CharacterMotor_IsChangingLaneTowardsBoundary, old_CharacterMotor_IsChangingLaneTowardsBoundary);
     HOOK("0x1F48640", hook_CharacterMotor_get_CanJump, old_CharacterMotor_get_CanJump);
     HOOK("0x1F49A30", hook_CharacterMotor_get_HasMultiJumpsRemaining, old_CharacterMotor_get_HasMultiJumpsRemaining);
     HOOK("0x1F49A80", hook_Abilities_get_JumpLimit, old_Abilities_get_JumpLimit);
@@ -740,6 +842,7 @@ inline void Hooks() {
     HOOK("0x1F44DA4", hook_CharacterCollision_set_ColliderEnable, old_CharacterCollision_set_ColliderEnable);
     HOOK("0x1F44F64", hook_CharacterCollision_OnControllerColliderHit, old_CharacterCollision_OnControllerColliderHit);
     HOOK("0x25C44CC", hook_PickupDetector_ShouldSkipCheckCollisions, old_PickupDetector_ShouldSkipCheckCollisions);
+    HOOK("0x1F937A4", hook_ObjectDetector_Update, old_ObjectDetector_Update);
 
     // God Mode (Stumble & Kill)
     HOOK("0x1F89578", hook_StumbleBehaviour_Kill, old_StumbleBehaviour_Kill);
