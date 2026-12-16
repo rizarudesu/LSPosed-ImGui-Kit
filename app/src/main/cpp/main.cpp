@@ -60,7 +60,21 @@ EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 
     Patches();
 
-    return old_eglSwapBuffers(dpy, surface);
+    return old_eglSwapBuffers != nullptr ? old_eglSwapBuffers(dpy, surface) : EGL_FALSE;
+}
+
+using eglGetProcAddressFn = __eglMustCastToProperFunctionPointerType (*)(const char *);
+eglGetProcAddressFn old_eglGetProcAddress = nullptr;
+__eglMustCastToProperFunctionPointerType hook_eglGetProcAddress(const char *procname) {
+    __eglMustCastToProperFunctionPointerType fn =
+        old_eglGetProcAddress != nullptr ? old_eglGetProcAddress(procname) : nullptr;
+    if (procname != nullptr && std::strcmp(procname, "eglSwapBuffers") == 0 && fn != nullptr) {
+        if (old_eglSwapBuffers == nullptr) {
+            old_eglSwapBuffers = reinterpret_cast<EGLBoolean (*)(EGLDisplay, EGLSurface)>(fn);
+        }
+        return reinterpret_cast<__eglMustCastToProperFunctionPointerType>(hook_eglSwapBuffers);
+    }
+    return fn;
 }
 
 void *hack_thread(void *) {
@@ -94,10 +108,29 @@ void *hack_thread(void *) {
     InitPatches();
     Hooks();
 
-    DobbyHookSM("libEGL.so",
-                "eglSwapBuffers",
-                reinterpret_cast<void *>(hook_eglSwapBuffers),
-                reinterpret_cast<void **>(&old_eglSwapBuffers));
+    const bool gotSwapHooked = hookElfGotSymbol(
+        unityMaps,
+        "eglSwapBuffers",
+        reinterpret_cast<void *>(hook_eglSwapBuffers),
+        reinterpret_cast<void **>(&old_eglSwapBuffers));
+    const bool gotProcHooked = hookElfGotSymbol(
+        unityMaps,
+        "eglGetProcAddress",
+        reinterpret_cast<void *>(hook_eglGetProcAddress),
+        reinterpret_cast<void **>(&old_eglGetProcAddress));
+
+    if (gotSwapHooked || gotProcHooked) {
+        LOGI("Installed libunity.so GOT hooks (eglSwapBuffers=%d, eglGetProcAddress=%d)",
+             gotSwapHooked ? 1 : 0, gotProcHooked ? 1 : 0);
+    } else if (unityMaps.isNative()) {
+        LOGW("GOT hook unavailable; falling back to DobbyHookSM on libEGL.so");
+        DobbyHookSM("libEGL.so",
+                    "eglSwapBuffers",
+                    reinterpret_cast<void *>(hook_eglSwapBuffers),
+                    reinterpret_cast<void **>(&old_eglSwapBuffers));
+    } else {
+        LOGE("Skipping inline libEGL.so hook under binary translation; ImGui overlay disabled");
+    }
 
     LOGI("librizarurira.so initialized (Rizaru-Riralabs)");
     return nullptr;
