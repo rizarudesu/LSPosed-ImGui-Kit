@@ -7,6 +7,12 @@
 
 `LSPosed-ImGui-Kit` is an Android LSPosed module (`com.riralab.tmpl.imgui`) built by **Rizaru-Riralabs** for injecting a native Dear ImGui overlay into **Subway Surfers** (`com.kiloo.subwaysurf`) without modifying or repacking the target APK. It combines a 9-module Kotlin clean-architecture launcher, a dedicated package hook runtime, a touch-enabled Dear ImGui v1.93.2 overlay (`librizarurira.so`), and an `arm64-v8a` IL2CPP hook suite.
 
+## Screenshots
+
+| Launcher App (`MainActivity`) | In-Game ImGui Overlay |
+| :---: | :---: |
+| ![Launcher App](example/Screenshot%20From%202026-12-16%2016-14-21.png) | ![In-Game ImGui Overlay](example/Screenshot%20From%202026-12-16%2016-13-42.png) |
+
 ## Highlights
 
 - **Single-target hook routing:** `XposedEntry` filters packages early via `AppHookCatalog`, guards `Instrumentation.callApplicationOnCreate` with companion `AtomicBoolean` flags, skips non-main processes, and routes `com.kiloo.subwaysurf` directly to `SubwaySurfHooker`.
